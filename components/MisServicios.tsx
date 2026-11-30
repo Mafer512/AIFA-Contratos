@@ -9,7 +9,7 @@ import {
   type EstadoServicio, type Alerta,
 } from '../utils/avanceFase';
 import { claveContrato } from '../utils/fichaServicio';
-import type { TipoContratacion } from '../utils/servicio2027';
+import { numeroFolio, type TipoContratacion } from '../utils/servicio2027';
 import FormularioServicio2027 from './FormularioServicio2027';
 
 // "Mis servicios": la bandeja de cada responsable. En vez de buscar celdas en
@@ -512,7 +512,16 @@ const MisServicios: React.FC<Props> = ({
         return true;
       })
       .filter((i) => !q || [i.nombre, i.gerencia, i.estatus, i.responsable, folioDe?.(i.row)].some((v) => String(v ?? '').toLowerCase().includes(q)))
-      .sort((a, b) => b.estado.puntaje - a.estado.puntaje || a.nombre.localeCompare(b.nombre, 'es'));
+      .sort((a, b) => {
+        // 2027: en orden de su número interno (GPyC-001, 002…); los que aún
+        // no tienen número, al final. Sin número interno: lo urgente primero.
+        if (folioDe) {
+          const na = numeroFolio(folioDe(a.row)) ?? Infinity;
+          const nb = numeroFolio(folioDe(b.row)) ?? Infinity;
+          if (na !== nb) return na - nb;
+        }
+        return b.estado.puntaje - a.estado.puntaje || a.nombre.localeCompare(b.nombre, 'es');
+      });
   }, [items, filtro, busqueda, folioDe]);
 
   const porKey = (k: string | null) => (k ? items.find((i) => i.key === k) ?? null : null);
