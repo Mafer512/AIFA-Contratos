@@ -41,6 +41,8 @@ import MisServicios, { datosFaltantes, type ColumnasContrato, type ItemBandeja }
 import DescargarReporte from './DescargarReporte';
 import Auditoria from './Auditoria';
 import AsistenteAyuda from './AsistenteAyuda';
+import Pagos2027, { type GuardadoPagos } from './Pagos2027';
+import { aNumero, COLUMNA_MAXIMO, type PagoMes, type ContratoPagos } from '../utils/pagos2027';
 import SelectorPermisos, { type Permisos } from './PermisosVistas';
 import { puedeVer, primeraVista, destinoDeVista, vistaActual, resumenModulos, normalizarModulos, GRUPOS_VISTAS } from '../utils/vistas';
 import { estadoServicio, duracionesTipicas, valoresPrevios, INDICE_ADJUDICADO } from '../utils/avanceFase';
@@ -1630,13 +1632,38 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
   // Holds uncontrolled textarea DOM refs so we can read value only on Save (no re-renders while typing)
   const obsTextareaRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map());
   const [activeAnioView, setActiveAnioView] = useState<'mis' | 'resumen' | 'estatus' | 'pagos' | 'gantt'>(() => (destinoInicial?.anioView as 'mis' | 'resumen' | 'estatus' | 'pagos' | 'gantt' | undefined) ?? (user.responsable ? 'mis' : 'resumen'));
-  // Pagos sólo existe en 2026. Si alguien estaba ahí y cambia a 2027, la vista
-  // guardada dejaría la pantalla en blanco: se cae a Resumen.
-  // 2027 no tiene Pagos todavía, y su "Estatus servicios" se fusionó con Mis
-  // servicios (ahí se captura con formulario): cualquier enlace viejo cae ahí.
-  const vistaAnioEfectiva = anioActivo === 2027 && activeAnioView === 'pagos'
-    ? 'resumen'
-    : anioActivo === 2027 && activeAnioView === 'estatus' ? 'mis' : activeAnioView;
+  // En 2027 "Estatus servicios" se fusionó con Mis servicios (ahí se captura
+  // con formulario): cualquier enlace viejo cae ahí. Pagos 2027 es su propia
+  // pantalla (componente Pagos2027), no la tabla de Pagos 2026.
+  const vistaAnioEfectiva = anioActivo === 2027 && activeAnioView === 'estatus' ? 'mis' : activeAnioView;
+
+  // ── Pagos 2027 ──────────────────────────────────────────────────────────────
+  const [pagos2027Contratos, setPagos2027Contratos] = useState<ContratoPagos[]>([]);
+  const [pagos2027Mensual, setPagos2027Mensual] = useState<PagoMes[]>([]);
+  // null: cargando; false: faltan las tablas (migración 20261207000000).
+  const [pagos2027Disponible, setPagos2027Disponible] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (activeTab !== '2027' || activeAnioView !== 'pagos') return;
+    let vivo = true;
+    (async () => {
+      const [c, m] = await Promise.all([
+        supabase.from('pagos_2027_contrato').select('*'),
+        supabase.from('pagos_2027_mensual').select('*'),
+      ]);
+      if (!vivo) return;
+      if (c.error || m.error) {
+        console.error('Pagos 2027:', c.error ?? m.error);
+        setPagos2027Disponible(false);
+        return;
+      }
+      setPagos2027Contratos((c.data ?? []).map((x: any) => ({
+        ...x, monto_paaas: aNumero(x.monto_paaas), monto_adjudicado: aNumero(x.monto_adjudicado), monto_minimo: aNumero(x.monto_minimo),
+      })));
+      setPagos2027Mensual((m.data ?? []) as PagoMes[]);
+      setPagos2027Disponible(true);
+    })();
+    return () => { vivo = false; };
+  }, [activeTab, activeAnioView]);
   const [showGanttLegend, setShowGanttLegend] = useState(false);
   const [ganttTooltip, setGanttTooltip] = useState<{ x: number; y: number; service: string; gerencia: string; phaseName: string; area: 'DO' | 'DA'; start: Date; end: Date; days: number; phaseIdx: number } | null>(null);
   const [activePagos2026View, setActivePagos2026View] = useState<'tabla' | 'resumen'>('tabla');
@@ -11424,6 +11451,53 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
                       </div>
   );
 
+  /**
+   * Guarda la ficha de pagos de un contrato de 2027: lo propio de pagos en
+   * sus tablas y el monto máximo en el servicio (es el mismo número que usa
+   * todo lo demás). Sólo llega lo que cambió.
+   */
+  const guardarPagos2027 = async (row: Record<string, any>, datos: GuardadoPagos): Promise<string | null> => {
+    if (!canManageRecords) return 'Tu perfil es de solo lectura.';
+    const id = Number(row.ID);
+    const traducir = (e: { code?: string; message?: string }) =>
+      e.code === '42501' ? 'No se guardó: este servicio es de otro responsable, o tu perfil no puede capturar pagos.'
+        : e.code === '23514' ? 'No se guardó: revisa que no haya cantidades negativas ni deductivas mayores que lo pagado.'
+          : `No se pudo guardar: ${e.message ?? 'error desconocido'}`;
+
+    if (datos.maximo !== undefined) {
+      const err = await aplicarCambiosServicio(row, { [COLUMNA_MAXIMO]: datos.maximo }, 'Monto máximo (Pagos 2027)');
+      if (err) return err;
+    }
+    if (datos.contrato) {
+      const { data, error } = await supabase.from('pagos_2027_contrato')
+        .upsert([{ servicio_id: id, ...datos.contrato }], { onConflict: 'servicio_id' }).select();
+      if (error) return traducir(error);
+      if (!data?.length) return traducir({ code: '42501' });
+      const g = data[0] as any;
+      const limpio: ContratoPagos = { ...g, monto_paaas: aNumero(g.monto_paaas), monto_adjudicado: aNumero(g.monto_adjudicado), monto_minimo: aNumero(g.monto_minimo) };
+      setPagos2027Contratos((prev) => [...prev.filter((c) => c.servicio_id !== id), limpio]);
+    }
+    if (datos.meses.length) {
+      const filas = datos.meses.map(({ servicio_id, mes, programado, preventivos, correctivos_detectados, correctivos, deductivas }) =>
+        ({ servicio_id, mes, programado, preventivos, correctivos_detectados, correctivos, deductivas }));
+      const { data, error } = await supabase.from('pagos_2027_mensual')
+        .upsert(filas, { onConflict: 'servicio_id,mes' }).select();
+      if (error) return traducir(error);
+      if ((data?.length ?? 0) < filas.length) return traducir({ code: '42501' });
+      const guardados = (data ?? []) as PagoMes[];
+      setPagos2027Mensual((prev) => [
+        ...prev.filter((x) => !(x.servicio_id === id && guardados.some((g) => g.mes === x.mes))),
+        ...guardados,
+      ]);
+      void logChange({
+        table: 'pagos_2027_mensual', action: 'UPDATE', recordId: id,
+        before: null,
+        after: Object.fromEntries(guardados.map((g) => [`mes ${g.mes}`, `programado ${g.programado} · pagado ${Number(g.preventivos) + Number(g.correctivos_detectados) + Number(g.correctivos) - Number(g.deductivas)}`])),
+      });
+    }
+    return null;
+  };
+
   // ── Captura con formulario (Mis servicios 2027) ─────────────────────────────
 
   /** Alta de un servicio o adquisición desde "+ Nuevo". La bitácora la escribe el trigger de la tabla. */
@@ -11500,7 +11574,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
 
           {/* Años del más reciente al más antiguo, todos plegados al entrar. */}
           {/* ─ 2027 Group (violet) ─ */}
-          {(['2027.mis', '2027.resumen', '2027.gantt'].some(ve)) && (
+          {(['2027.mis', '2027.resumen', '2027.gantt', '2027.pagos'].some(ve)) && (
           <div className="mb-1">
             <button
               onClick={() => setIs2027Expanded(!is2027Expanded)}
@@ -11518,12 +11592,13 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
 
             {is2027Expanded && (
               <div className="mt-0.5 ml-3 pl-3 border-l border-violet-500/20 space-y-0.5">
-                {/* 2027 todavía no tiene Pagos. Estatus servicios se fusionó con
-                    Mis servicios: ahí se captura y se ve el Seguimiento. */}
+                {/* Estatus servicios se fusionó con Mis servicios: ahí se captura
+                    y se ve el Seguimiento. Pagos 2027 se captura con su ficha. */}
                 {([
                   { view: 'mis' as const, icon: Inbox, label: 'Mis servicios' },
                   { view: 'resumen' as const, icon: LayoutDashboard, label: 'Resumen' },
                   { view: 'gantt' as const, icon: Layers, label: 'Diagrama Gantt' },
+                  { view: 'pagos' as const, icon: DollarSign, label: 'Pagos 2027' },
                 ]).filter((item) => ve(`2027.${item.view}`)).map((item) => {
                   const isActive = activeTab === '2027' && activeAnioView === item.view;
                   return (
@@ -17113,7 +17188,20 @@ return (
                   </>
                 )}
 
-                {vistaAnioEfectiva === 'pagos' && (
+                {vistaAnioEfectiva === 'pagos' && anioActivo === 2027 && (
+                  <Pagos2027
+                    servicios={estatusAnioData}
+                    contratos={pagos2027Contratos}
+                    mensual={pagos2027Mensual}
+                    disponible={pagos2027Disponible}
+                    puedeEditar={puedeEditarFila}
+                    colorDeEstatus={(e) => colorDeEstatus(e)}
+                    onGuardar={guardarPagos2027}
+                    onAbrirFicha={(row, nombre) => abrirServicios(nombre, [row])}
+                  />
+                )}
+
+                {vistaAnioEfectiva === 'pagos' && anioActivo === 2026 && (
                   <div className="space-y-6">
                     <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
                       <div>

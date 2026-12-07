@@ -656,8 +656,8 @@ export const TEMAS: Tema[] = [
   {
     id: 'pagos',
     titulo: 'Pagos y reportes',
-    descripcion: 'Pagos 2026, descargas y reportes',
-    vistas: ['2026.pagos', 'reportes.gastoEfectuado', 'reportes.historicoServicios', 'reportes.paaas', 'reportes.deductivas'],
+    descripcion: 'Pagos 2026 y 2027, descargas y reportes',
+    vistas: ['2026.pagos', '2027.pagos', 'reportes.gastoEfectuado', 'reportes.historicoServicios', 'reportes.paaas', 'reportes.deductivas'],
     preguntas: [
       {
         id: 'pagos.consultar',
@@ -671,6 +671,28 @@ export const TEMAS: Tema[] = [
         vistas: ['2026.pagos'],
         ir: { vista: '2026.pagos', detalle: 'tablaPagos', etiqueta: 'Ir a Pagos 2026' },
         claves: 'pagos consultar contrato pagado saldo mensual desglose cuanto se ha pagado',
+      },
+      {
+        id: 'pagos.2027',
+        pregunta: '¿Cómo registro los pagos de un contrato de 2027?',
+        resumen: 'En **2027 → Pagos 2027** cada contrato tiene su ficha de pagos: ya no se llena una tabla.',
+        pasos: [
+          'Busca el contrato (por GPyC, nombre, proveedor o número de contrato) y pulsa **Registrar pagos**.',
+          'Arriba ves lo que viene de Mis servicios: contrato, proveedor, montos y vigencia. Eso se cambia allá.',
+          'En **Montos del contrato** elige **Abierto** (mínimo y máximo) o **Cerrado** (monto adjudicado), y captura P.A.A.A.S. y factor si aplica.',
+          'En **Calendario de pagos 2027** elige el mes y captura lo **Programado** y lo pagado: **Preventivos**, **Correctivos detectados**, **Correctivos** y **Deductivas**.',
+          'Pulsa **Guardar pagos**.',
+        ],
+        puntos: [
+          'Pagado del mes = preventivos + correctivos detectados + correctivos − deductivas. Remanente = programado − pagado.',
+          'Total pagado, saldo restante, avance y remanente se calculan solos.',
+          '**Repartir el monto en la vigencia** llena lo programado en partes iguales en los meses del contrato.',
+          'Avisa si un pago cae fuera de la vigencia o si lo programado supera el monto del contrato.',
+        ],
+        requiere: 'captura',
+        vistas: ['2027.pagos'],
+        ir: { vista: '2027.pagos', etiqueta: 'Ir a Pagos 2027' },
+        claves: 'pagos 2027 registrar capturar calendario programado preventivos correctivos deductivas remanente saldo avance contrato',
       },
       {
         id: 'pagos.capturar',
