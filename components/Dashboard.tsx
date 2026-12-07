@@ -42,6 +42,8 @@ import DescargarReporte from './DescargarReporte';
 import Auditoria from './Auditoria';
 import AsistenteAyuda from './AsistenteAyuda';
 import Pagos2027, { type GuardadoPagos } from './Pagos2027';
+import Documentos2027 from './Documentos2027';
+import { revisoSugerido, type Documento2027, type PersonaDoc } from '../utils/documentos2027';
 import { aNumero, COLUMNA_MAXIMO, type PagoMes, type ContratoPagos } from '../utils/pagos2027';
 import SelectorPermisos, { type Permisos } from './PermisosVistas';
 import { puedeVer, primeraVista, destinoDeVista, vistaActual, resumenModulos, normalizarModulos, GRUPOS_VISTAS } from '../utils/vistas';
@@ -1631,11 +1633,32 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
   const [obsOpenSet, setObsOpenSet] = useState<Record<string, true>>({});
   // Holds uncontrolled textarea DOM refs so we can read value only on Save (no re-renders while typing)
   const obsTextareaRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map());
-  const [activeAnioView, setActiveAnioView] = useState<'mis' | 'resumen' | 'estatus' | 'pagos' | 'gantt'>(() => (destinoInicial?.anioView as 'mis' | 'resumen' | 'estatus' | 'pagos' | 'gantt' | undefined) ?? (user.responsable ? 'mis' : 'resumen'));
+  const [activeAnioView, setActiveAnioView] = useState<'mis' | 'resumen' | 'estatus' | 'pagos' | 'gantt' | 'documentos'>(() => (destinoInicial?.anioView as 'mis' | 'resumen' | 'estatus' | 'pagos' | 'gantt' | 'documentos' | undefined) ?? (user.responsable ? 'mis' : 'resumen'));
   // En 2027 "Estatus servicios" se fusionó con Mis servicios (ahí se captura
   // con formulario): cualquier enlace viejo cae ahí. Pagos 2027 es su propia
   // pantalla (componente Pagos2027), no la tabla de Pagos 2026.
   const vistaAnioEfectiva = anioActivo === 2027 && activeAnioView === 'estatus' ? 'mis' : activeAnioView;
+
+  // ── Documentos 2027 ─────────────────────────────────────────────────────────
+  const [documentos2027, setDocumentos2027] = useState<Documento2027[]>([]);
+  // null: cargando; false: falta la tabla (migración 20261208000000).
+  const [documentos2027Disponible, setDocumentos2027Disponible] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (activeTab !== '2027' || activeAnioView !== 'documentos') return;
+    let vivo = true;
+    (async () => {
+      const { data, error } = await supabase.from('documentos_2027').select('*').order('consecutivo');
+      if (!vivo) return;
+      if (error) {
+        console.error('Documentos 2027:', error);
+        setDocumentos2027Disponible(false);
+        return;
+      }
+      setDocumentos2027((data ?? []) as Documento2027[]);
+      setDocumentos2027Disponible(true);
+    })();
+    return () => { vivo = false; };
+  }, [activeTab, activeAnioView]);
 
   // ── Pagos 2027 ──────────────────────────────────────────────────────────────
   const [pagos2027Contratos, setPagos2027Contratos] = useState<ContratoPagos[]>([]);
@@ -11498,6 +11521,57 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
     return null;
   };
 
+  // ── Documentos 2027 ─────────────────────────────────────────────────────────
+
+  /** Personal 2027 (ficha del organigrama) para "Elaboró", con su jefe para "Revisó". */
+  const personasDocumentos: PersonaDoc[] = (() => {
+    const base = combinedResponsableProfiles;
+    const porClave = new Map(base.map((p) => [p.catalogValue, p.fullName]));
+    return base
+      .filter((p) => p.activo !== false && p.fullName)
+      .map((p) => ({ nombre: p.fullName, noEmpleado: String(p.employeeNumber ?? '').trim(), jefe: p.reportaA ? porClave.get(p.reportaA) ?? null : null }));
+  })();
+
+  const areasDocumentos = Array.from(new Set(estatusAnioData.flatMap((r) => [r['Subdirección'], r['Gerencia']])
+    .map((v) => String(v ?? '').trim()).filter(Boolean)));
+
+  /** Quien está usando el sistema, si tiene ficha: así "Elaboró" ya sale lleno. */
+  const yoDocumentos = (() => {
+    const persona = user.responsable ? getCombinedResponsableProfile(user.responsable) : null;
+    const p = persona ? personasDocumentos.find((x) => x.nombre === persona.fullName) ?? null : null;
+    return {
+      nombre: p?.nombre ?? persona?.fullName ?? '',
+      noEmpleado: p?.noEmpleado ?? String(persona?.employeeNumber ?? ''),
+      reviso: revisoSugerido(p),
+    };
+  })();
+
+  const crearDocumento2027 = async (datos: Record<string, any>): Promise<{ doc?: Documento2027; error?: string }> => {
+    const { data, error } = await supabase.from('documentos_2027').insert([datos]).select().single();
+    if (error) {
+      console.error('Alta de documento:', error);
+      return {
+        error: error.code === '42501' ? 'Tu usuario no puede registrar documentos.'
+          : error.code === '23514' ? 'Revisa la fecha (tiene que ser de 2027), las siglas y el número de empleado.'
+            : `No se pudo registrar: ${error.message}`,
+      };
+    }
+    const doc = data as Documento2027;
+    setDocumentos2027((prev) => [...prev.filter((d) => d.id !== doc.id), doc]);
+    return { doc };
+  };
+
+  const corregirDocumento2027 = async (doc: Documento2027, datos: Record<string, any>): Promise<string | null> => {
+    if (!isSuperAdmin) return 'Sólo un superadmin puede corregir documentos.';
+    const { data, error } = await supabase.from('documentos_2027').update(datos).eq('id', doc.id).select();
+    if (error) return `No se pudo guardar: ${error.message}`;
+    if (!data?.length) return 'No se guardó: sólo un superadmin puede corregir documentos.';
+    const nuevo = data[0] as Documento2027;
+    setDocumentos2027((prev) => prev.map((d) => (d.id === doc.id ? nuevo : d)));
+    void logChange({ table: 'documentos_2027', action: 'UPDATE', recordId: doc.id, before: doc as any, after: nuevo as any });
+    return null;
+  };
+
   // ── Captura con formulario (Mis servicios 2027) ─────────────────────────────
 
   /** Alta de un servicio o adquisición desde "+ Nuevo". La bitácora la escribe el trigger de la tabla. */
@@ -11574,7 +11648,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
 
           {/* Años del más reciente al más antiguo, todos plegados al entrar. */}
           {/* ─ 2027 Group (violet) ─ */}
-          {(['2027.mis', '2027.resumen', '2027.gantt', '2027.pagos'].some(ve)) && (
+          {(['2027.mis', '2027.resumen', '2027.gantt', '2027.pagos', '2027.documentos'].some(ve)) && (
           <div className="mb-1">
             <button
               onClick={() => setIs2027Expanded(!is2027Expanded)}
@@ -11599,6 +11673,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
                   { view: 'resumen' as const, icon: LayoutDashboard, label: 'Resumen' },
                   { view: 'gantt' as const, icon: Layers, label: 'Diagrama Gantt' },
                   { view: 'pagos' as const, icon: DollarSign, label: 'Pagos 2027' },
+                  { view: 'documentos' as const, icon: FileText, label: 'Documentos 2027' },
                 ]).filter((item) => ve(`2027.${item.view}`)).map((item) => {
                   const isActive = activeTab === '2027' && activeAnioView === item.view;
                   return (
@@ -17186,6 +17261,22 @@ return (
                       </>
                     )}
                   </>
+                )}
+
+                {vistaAnioEfectiva === 'documentos' && anioActivo === 2027 && (
+                  <Documentos2027
+                    documentos={documentos2027}
+                    disponible={documentos2027Disponible}
+                    servicios={estatusAnioData}
+                    personas={personasDocumentos}
+                    areas={areasDocumentos}
+                    puedePedir={!!user.role}
+                    esSuperAdmin={isSuperAdmin}
+                    yo={yoDocumentos}
+                    usuario={user.name}
+                    onCrear={crearDocumento2027}
+                    onActualizar={corregirDocumento2027}
+                  />
                 )}
 
                 {vistaAnioEfectiva === 'pagos' && anioActivo === 2027 && (

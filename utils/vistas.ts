@@ -39,6 +39,7 @@ export const GRUPOS_VISTAS: GrupoVistas[] = [
       { id: '2027.resumen', etiqueta: 'Resumen' },
       { id: '2027.gantt', etiqueta: 'Diagrama Gantt' },
       { id: '2027.pagos', etiqueta: 'Pagos 2027' },
+      { id: '2027.documentos', etiqueta: 'Documentos 2027' },
     ],
   },
   {

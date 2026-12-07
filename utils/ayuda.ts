@@ -657,7 +657,7 @@ export const TEMAS: Tema[] = [
     id: 'pagos',
     titulo: 'Pagos y reportes',
     descripcion: 'Pagos 2026 y 2027, descargas y reportes',
-    vistas: ['2026.pagos', '2027.pagos', 'reportes.gastoEfectuado', 'reportes.historicoServicios', 'reportes.paaas', 'reportes.deductivas'],
+    vistas: ['2026.pagos', '2027.pagos', '2027.documentos', 'reportes.gastoEfectuado', 'reportes.historicoServicios', 'reportes.paaas', 'reportes.deductivas'],
     preguntas: [
       {
         id: 'pagos.consultar',
@@ -671,6 +671,26 @@ export const TEMAS: Tema[] = [
         vistas: ['2026.pagos'],
         ir: { vista: '2026.pagos', detalle: 'tablaPagos', etiqueta: 'Ir a Pagos 2026' },
         claves: 'pagos consultar contrato pagado saldo mensual desglose cuanto se ha pagado',
+      },
+      {
+        id: 'pagos.documentos2027',
+        pregunta: '¿Cómo pido un número de documento (AIFA/DO/GPyC/0001)?',
+        resumen: 'En **2027 → Documentos 2027** pulsa **Nuevo**: el número de control interno se asigna solo al guardar.',
+        pasos: [
+          'Pulsa **Nuevo**.',
+          'Elige el **Tipo de documento** (Memorándum, Tarjeta Informativa, Oficio, Constancia de no duplicidad u **Otro…** para escribirlo).',
+          'Llena **Fecha de elaboración** (de 2027), **Asunto**, el **No. de servicio / adquisición** (o N/A) y el **Destinatario** (u **Otro…**).',
+          'En **Elaboró** elige tu nombre de la lista o escribe tu **No. de empleado**: lo demás se llena solo, incluidas las siglas de tu jefe en **Revisó**.',
+          'Pulsa **Agregar documento**: verás tu número (por ejemplo AIFA/DO/GPyC/0005) con el botón **Copiar número**.',
+        ],
+        puntos: [
+          'Todos ven la tabla; sólo un superadmin puede corregir o anular un documento.',
+          'Un número nunca se repite: si un documento no procede, se marca como anulado.',
+          'Con **Excel** descargas la tabla tal como la estás viendo.',
+        ],
+        vistas: ['2027.documentos'],
+        ir: { vista: '2027.documentos', etiqueta: 'Ir a Documentos 2027' },
+        claves: 'documento numero control interno memorandum oficio tarjeta informativa constancia folio consecutivo pedir numero documentos 2027',
       },
       {
         id: 'pagos.2027',
