@@ -146,6 +146,34 @@ export const totales = (componentes: readonly Componente[]): TotalesPpi => {
   };
 };
 
+/** Lo que a un componente le falta repartir por año (redondeos de menos de $1 no cuentan). */
+export const faltaRepartir = (c: Componente) => {
+  const d = centavos(c.monto_total - sumaAnios(c));
+  return d >= 1 ? d : 0;
+};
+
+export interface DesgloseProyecto {
+  proyecto: Proyecto;
+  monto: number;
+  componentes: { componente: Componente; monto: number }[];
+}
+
+/**
+ * De dónde sale lo de una barra de "Inversión por año": qué proyectos y qué
+ * componentes aportan a ese año ('sin' = lo que falta repartir), de mayor a menor.
+ */
+export const desgloseAnio = (proyectos: readonly Proyecto[], anio: AnioPpi | 'sin'): DesgloseProyecto[] =>
+  proyectos
+    .map((proyecto) => {
+      const componentes = proyecto.componentes
+        .map((componente) => ({ componente, monto: anio === 'sin' ? faltaRepartir(componente) : componente[`m${anio}` as const] }))
+        .filter((x) => x.monto > 0)
+        .sort((a, b) => b.monto - a.monto);
+      return { proyecto, monto: centavos(componentes.reduce((s, x) => s + x.monto, 0)), componentes };
+    })
+    .filter((d) => d.monto > 0)
+    .sort((a, b) => b.monto - a.monto);
+
 /** Lo que el monto total del proyecto difiere de la suma de sus componentes (redondeos de menos de $1 no cuentan). */
 export const diferenciaProyecto = (p: Pick<Proyecto, 'monto_total' | 'componentes'>) => {
   if (p.monto_total === null) return 0;

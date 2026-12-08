@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { PPI_INICIAL } from '../data/ppiInicial.ts';
 import {
   ANIOS_PPI, componenteVacio, proyectoVacio, normalizarComponente, pendientes, sumaAnios, totales,
-  diferenciaProyecto, revisarProyecto, fmtCorto, tieneClave,
+  diferenciaProyecto, revisarProyecto, fmtCorto, tieneClave, desgloseAnio, faltaRepartir,
 } from '../utils/ppi.ts';
 
 let fallos = 0;
@@ -40,6 +40,17 @@ ok('claves vigentes: RED ELÉCTRICA, ANTIDRONES, MEJORAMIENTO', proyectos.filter
 const cartera = totales(proyectos.flatMap((p) => p.componentes));
 const sumaHoja = PPI_INICIAL.reduce((t, p) => t + p.montoTotal, 0);
 ok('cartera total = suma de los montos de la hoja ($743.4 M, ±$5 de redondeo)', [Math.abs(cartera.monto - sumaHoja) < 5, fmtCorto(cartera.monto)], [true, '$743.4 M']);
+
+console.log('\n=== De dónde sale cada barra de "Inversión por año" ===');
+const sinAnio = desgloseAnio(proyectos, 'sin');
+ok('"Sin año" sale sólo de FOTOVOLTAICOS, con sus 2 componentes', [sinAnio.map((d) => d.proyecto.nombre_corto), sinAnio[0].componentes.map((x) => x.monto)], [['FOTOVOLTAICOS'], [51897478.48, 33986265.44]]);
+ok('"Sin año" = $85.9 M (33,986,265.44 + 51,897,478.48)', [sinAnio[0].monto, fmtCorto(sinAnio[0].monto)], [85883743.92, '$85.9 M']);
+ok('cada año: el desglose suma lo mismo que la barra', ANIOS_PPI.filter((a) => Math.abs(desgloseAnio(proyectos, a).reduce((s, d) => s + d.monto, 0) - cartera.porAnio[a]) >= 0.01), []);
+ok('barras + "Sin año" = cartera total (±$1: RED ELÉCTRICA trae 1 centavo de redondeo)', Math.abs(ANIOS_PPI.reduce((s, a) => s + cartera.porAnio[a], 0) + sinAnio[0].monto - cartera.monto) < 1, true);
+const d2029 = desgloseAnio(proyectos, 2029);
+ok('2029: de mayor a menor, sin proyectos en cero', [d2029.every((d, i) => i === 0 || d2029[i - 1].monto >= d.monto), d2029.every((d) => d.monto > 0 && d.componentes.every((x) => x.monto > 0))], [true, true]);
+ok('2029 incluye LUMINARIAS con $53.9 M', fmtCorto(d2029.find((d) => d.proyecto.nombre_corto === 'LUMINARIAS')?.monto ?? 0), '$53.9 M');
+ok('repartido de más no resta en "Sin año"; de menos sí suma lo que falta', [faltaRepartir({ ...componenteVacio(1), monto_total: 100, m2027: 150 }), faltaRepartir({ ...componenteVacio(1), monto_total: 100, m2027: 60 }), faltaRepartir({ ...componenteVacio(1), monto_total: 100, m2027: 99.5 })], [0, 40, 0]);
 
 console.log('\n=== Cuentas ===');
 ok('pendientes contra lo autorizado', pendientes({ autorizado: 100, adjudicado: 60, ejercido: 40, pagado: 25 }), { porAdjudicar: 40, porEjercer: 60, porPagar: 75 });

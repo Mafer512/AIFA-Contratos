@@ -8,7 +8,7 @@ import { User, UserRole } from '../types';
 import {
   ANIOS_PPI, FUENTES, AVANCE, SITUACIONES, CAPITULOS, CAMPOS_MONTO, num, centavos, componenteVacio, proyectoVacio,
   normalizarComponente, pendientes, sumaAnios, sumaFuentes, totales, diferenciaProyecto, revisarProyecto, fmt, fmtCorto,
-  tieneClave, type Componente, type Proyecto,
+  tieneClave, faltaRepartir, desgloseAnio, type AnioPpi, type Componente, type DesgloseProyecto, type Proyecto,
 } from '../utils/ppi';
 
 // P.P.I.: la cartera de Programas y Proyectos de Inversión. En lugar de la
@@ -623,6 +623,78 @@ const mensajeError = (e: { code?: string; message?: string } | null, p?: Proyect
   return `No se pudo guardar: ${e.message ?? 'error desconocido'}`;
 };
 
+// ── De dónde sale una barra de "Inversión por año" ─────────────────────────
+
+const DesgloseBarra: React.FC<{
+  id: string;
+  anio: AnioPpi | 'sin';
+  total: number;
+  filas: DesgloseProyecto[];
+  onCerrar: () => void;
+  onAbrir: (p: Proyecto) => void;
+}> = ({ id, anio, total, filas, onCerrar, onAbrir }) => {
+  const sin = anio === 'sin';
+  const nComp = filas.reduce((s, f) => s + f.componentes.length, 0);
+  return (
+    <div id={id} role="region" aria-label={sin ? 'De dónde sale lo que está sin año' : `De dónde sale la inversión de ${anio}`}
+      className={`mt-3 rounded-xl border ${sin ? 'border-amber-200 bg-amber-50/40' : 'border-emerald-200 bg-emerald-50/30'}`}>
+      <div className="flex items-start justify-between gap-3 px-3.5 pt-3 pb-2">
+        <div>
+          <p className={`text-sm font-bold ${sin ? 'text-amber-800' : 'text-[#0F4C3A]'}`}>
+            {sin ? 'Sin año' : anio}: {fmt(total)}
+          </p>
+          <p className="text-[11px] text-slate-500">
+            {sin
+              ? <>Sale de {filas.length === 1 ? 'este proyecto' : `estos ${filas.length} proyectos`}: {nComp === 1 ? 'su componente tiene' : 'sus componentes tienen'} monto, pero todavía no dice{nComp === 1 ? '' : 'n'} en qué año se gasta. Abre la ficha y repártelo por año para que la barra desaparezca.</>
+              : <>Sale de {filas.length} proyecto{filas.length !== 1 ? 's' : ''} ({nComp} componente{nComp !== 1 ? 's' : ''}) que tienen monto en {anio}.</>}
+          </p>
+        </div>
+        <button type="button" onClick={onCerrar} aria-label="Cerrar el desglose" className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-white">
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+      <ul className="max-h-80 overflow-y-auto px-2 pb-2 space-y-1.5">
+        {filas.map(({ proyecto: p, monto, componentes }) => (
+          <li key={p.id ?? p.nombre_corto} className="rounded-lg bg-white border border-slate-200/80 px-3 py-2">
+            <div className="flex items-start gap-3">
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-bold text-slate-800 truncate" title={p.nombre}>{p.nombre_corto}</p>
+                <p className="text-[11px] text-slate-500 truncate">{p.area_requirente ?? 'Sin área'}{p.enlace ? ` · ${p.enlace}` : ''}</p>
+              </div>
+              <div className="text-right flex-shrink-0">
+                <p className="text-xs font-bold text-slate-800 tabular-nums" title={fmt(monto)}>{fmtCorto(monto)}</p>
+                <p className="text-[10px] text-slate-400 tabular-nums">{Math.round(pct(monto, total))}% de {sin ? 'lo sin año' : anio}</p>
+              </div>
+            </div>
+            <div className="mt-1.5 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+              <div className={`h-full rounded-full ${sin ? 'bg-amber-300' : 'bg-emerald-500'}`} style={{ width: `${pct(monto, total)}%` }} />
+            </div>
+            <ul className="mt-1.5 space-y-0.5">
+              {componentes.map(({ componente: c, monto: m }, i) => {
+                const repartido = sumaAnios(c);
+                return (
+                  <li key={c.id ?? i} className="flex items-baseline gap-2 text-[11px] text-slate-600">
+                    <span className="text-slate-300">•</span>
+                    <span className="flex-1 min-w-0">
+                      <span className="line-clamp-2" title={c.descripcion}>{c.descripcion || `Componente ${c.orden}`}</span>
+                      {sin && repartido > 0 && <span className="block text-[10px] text-amber-700">Ya repartido {fmt(repartido)} de {fmt(c.monto_total)}</span>}
+                    </span>
+                    <span className="tabular-nums font-semibold text-slate-700 flex-shrink-0" title={fmt(m)}>{fmt(m)}</span>
+                  </li>
+                );
+              })}
+            </ul>
+            <button type="button" onClick={() => onAbrir(p)}
+              className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[#0F4C3A] hover:underline">
+              <Eye className="h-3 w-3" /> Ver ficha de {p.nombre_corto}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+};
+
 // ── Pantalla ────────────────────────────────────────────────────────────────
 
 const TODAS = 'todas';
@@ -642,6 +714,7 @@ const PPI: React.FC<{ user: User }> = ({ user }) => {
   const [aviso, setAviso] = useState<string | null>(null);
   const [resaltado, setResaltado] = useState<number | null>(null);
   const [descargando, setDescargando] = useState(false);
+  const [barra, setBarra] = useState<AnioPpi | 'sin' | null>(null);
 
   const cargar = useCallback(async () => {
     setCargando(true);
@@ -734,7 +807,14 @@ const PPI: React.FC<{ user: User }> = ({ user }) => {
   // ── Resumen ──
   const todos = useMemo(() => proyectos.flatMap((p) => p.componentes), [proyectos]);
   const t = useMemo(() => totales(todos), [todos]);
-  const sinAnio = centavos(t.monto - ANIOS_PPI.reduce((s, a) => s + t.porAnio[a], 0));
+  const sinAnio = useMemo(() => centavos(todos.reduce((s, c) => s + faltaRepartir(c), 0)), [todos]);
+  const barras: { clave: AnioPpi | 'sin'; etiqueta: string; valor: number }[] = [
+    ...ANIOS_PPI.map((a) => ({ clave: a, etiqueta: String(a), valor: t.porAnio[a] })),
+    ...(sinAnio >= 1 ? [{ clave: 'sin' as const, etiqueta: 'Sin año', valor: sinAnio }] : []),
+  ];
+  const desglose = useMemo(() => (barra ? desgloseAnio(proyectos, barra) : []), [proyectos, barra]);
+  // Si ya no queda nada en la barra abierta (p. ej. se repartió todo lo "Sin año"), se cierra sola.
+  useEffect(() => { if (barra && !desglose.length) setBarra(null); }, [barra, desglose.length]);
   const vigentes = proyectos.filter((p) => tieneClave(p) && p.situacion_clave === 'Vigente');
   const montoDe = (p: Proyecto) => (p.componentes.length ? totales(p.componentes).monto : p.monto_total ?? 0);
 
@@ -821,7 +901,7 @@ const PPI: React.FC<{ user: User }> = ({ user }) => {
       ) : disponible && (
         <>
           {/* Resumen de la cartera */}
-          <div className="grid grid-cols-1 xl:grid-cols-5 gap-4">
+          <div className="grid grid-cols-1 xl:grid-cols-5 gap-4 xl:items-start">
             <div className="xl:col-span-2 grid grid-cols-2 gap-3">
               <div className="col-span-2 rounded-2xl p-4 text-white shadow-lg" style={{ background: 'linear-gradient(120deg, #0F4C3A, #1B3A5E)' }}>
                 <p className="text-[11px] font-bold uppercase tracking-widest text-emerald-200/80">Cartera total</p>
@@ -850,20 +930,35 @@ const PPI: React.FC<{ user: User }> = ({ user }) => {
               </div>
             </div>
             <div className="xl:col-span-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <p className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-[#0F4C3A] mb-3"><CalendarRange className="h-3.5 w-3.5" /> Inversión por año</p>
-              <div className="space-y-2.5">
-                {[...ANIOS_PPI.map((a) => [String(a), t.porAnio[a]] as const), ...(sinAnio >= 1 ? [['Sin año', sinAnio] as const] : [])].map(([k, v]) => (
-                  <div key={k} className="flex items-center gap-3">
-                    <span className={`w-14 text-xs font-bold tabular-nums ${k === 'Sin año' ? 'text-amber-700' : 'text-slate-600'}`}>{k}</span>
-                    <div className="flex-1 h-6 rounded-lg bg-slate-100 overflow-hidden">
-                      <div className={`h-full rounded-lg ${k === 'Sin año' ? 'bg-amber-300' : 'bg-gradient-to-r from-[#0F4C3A] to-emerald-500'}`} style={{ width: `${pct(v, maxAnio)}%` }} />
-                    </div>
-                    <span className="w-24 text-right text-xs font-semibold text-slate-700 tabular-nums" title={fmt(v)}>{fmtCorto(v)}</span>
-                    <span className="w-10 text-right text-[11px] text-slate-400 tabular-nums">{Math.round(pct(v, t.monto))}%</span>
-                  </div>
-                ))}
+              <div className="flex items-baseline justify-between gap-2 mb-3">
+                <p className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-[#0F4C3A]"><CalendarRange className="h-3.5 w-3.5" /> Inversión por año</p>
+                {!barra && <p className="flex items-center gap-1 text-[11px] text-slate-400"><MousePointerClick className="h-3 w-3" /> Pulsa una barra para ver de dónde sale</p>}
               </div>
-              {sinAnio >= 1 && <p className="mt-3 text-[11px] text-amber-700">"Sin año" es monto de componentes que todavía no tiene repartido en qué año va.</p>}
+              <div className="space-y-1">
+                {barras.map(({ clave, etiqueta, valor }) => {
+                  const sin = clave === 'sin';
+                  const activa = barra === clave;
+                  return (
+                    <button key={etiqueta} type="button" onClick={() => setBarra(activa ? null : clave)} disabled={!valor}
+                      aria-expanded={activa} aria-controls="ppi-desglose" aria-label={`Ver de dónde salen ${fmt(valor)} de ${etiqueta}`}
+                      className={`w-full flex items-center gap-3 rounded-xl px-1.5 py-1 text-left transition-all disabled:cursor-default ${activa ? (sin ? 'bg-amber-50 ring-1 ring-amber-300' : 'bg-emerald-50 ring-1 ring-emerald-300') : 'enabled:hover:bg-slate-50'} ${barra && !activa ? 'opacity-45 hover:opacity-100' : ''}`}>
+                      <span className={`w-14 text-xs font-bold tabular-nums ${sin ? 'text-amber-700' : 'text-slate-600'}`}>{etiqueta}</span>
+                      <div className="flex-1 h-6 rounded-lg bg-slate-100 overflow-hidden">
+                        <div className={`h-full rounded-lg ${sin ? 'bg-amber-300' : 'bg-gradient-to-r from-[#0F4C3A] to-emerald-500'}`} style={{ width: `${pct(valor, maxAnio)}%` }} />
+                      </div>
+                      <span className="w-24 text-right text-xs font-semibold text-slate-700 tabular-nums" title={fmt(valor)}>{fmtCorto(valor)}</span>
+                      <span className="w-10 text-right text-[11px] text-slate-400 tabular-nums">{Math.round(pct(valor, t.monto))}%</span>
+                      <ChevronDown className={`h-3.5 w-3.5 flex-shrink-0 transition-transform ${valor ? 'text-slate-400' : 'text-transparent'} ${activa ? 'rotate-180' : ''}`} />
+                    </button>
+                  );
+                })}
+              </div>
+              {barra ? (
+                <DesgloseBarra id="ppi-desglose" anio={barra} total={barras.find((b) => b.clave === barra)?.valor ?? 0}
+                  filas={desglose} onCerrar={() => setBarra(null)} onAbrir={(p) => setAbierto(p)} />
+              ) : sinAnio >= 1 && (
+                <p className="mt-3 text-[11px] text-amber-700">"Sin año" es monto de componentes que todavía no tiene repartido en qué año va. Púlsalo para ver cuáles son.</p>
+              )}
             </div>
           </div>
 
