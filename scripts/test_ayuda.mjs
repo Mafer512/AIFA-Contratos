@@ -53,6 +53,7 @@ ok('usuario de Auditoría: captura en Auditoría', ids(temasPara(AUDITOR).find((
 ok('lectura sin área: no ve cómo capturar letras', ids(temasPara(LECTURA).find((t) => t.id === 'auditoria').preguntas).includes('auditoria.capturar'), false);
 ok('sólo 2027: Mis servicios lleva a 2027', destinoPara({ role: 'OPERATOR', modulos: ['2027.mis'] }, TEMAS[1].preguntas[0].ir), '2027.mis');
 ok('sin la vista: no hay botón para ir', destinoPara({ role: 'OPERATOR', modulos: ['auditoria'] }, TEMAS[1].preguntas[0].ir), null);
+ok('P.P.I.: lectura consulta pero no ve cómo capturar', ['ppi.consultar', 'ppi.capturar'].map((id) => ids(temasPara(LECTURA).flatMap((t) => t.preguntas)).includes(id)), [true, false]);
 ok('Historial sólo para administradores', [destinoPara(ADMIN, { vista: 'historial', etiqueta: '' }), destinoPara(OPERADOR, { vista: 'historial', etiqueta: '' })], ['historial', null]);
 
 console.log('\n=== Numeración como en el menú ===');
@@ -96,6 +97,8 @@ const casos = [
   [LECTURA, 'pedir número de memorándum', 'pagos.documentos2027'],
   [OPERADOR, 'el estatus no está en la lista', 'estatus.opcion'],
   [ADMIN, 'quien esta conectado', 'admin.bitacora'],
+  [LECTURA, 'proyectos de inversión', 'ppi.consultar'],
+  [OPERADOR, 'capturar lo autorizado de un ppi', 'ppi.capturar'],
   [OPERADOR, 'agregar una persona al organigrama', 'organigrama.agregar'],
   [OPERADOR, 'cambiar foto', 'organigrama.foto'],
   [OPERADOR, 'asignar responsable', 'estatus.responsable'],

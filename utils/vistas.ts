@@ -56,6 +56,10 @@ export const GRUPOS_VISTAS: GrupoVistas[] = [
     id: 'auditoria', etiqueta: 'Auditoría', detalle: 'Control de entregables',
     vistas: [{ id: 'auditoria', etiqueta: 'Auditoría' }],
   },
+  {
+    id: 'ppi', etiqueta: 'P.P.I.', detalle: 'Programas y Proyectos de Inversión',
+    vistas: [{ id: 'ppi', etiqueta: 'P.P.I.' }],
+  },
 ];
 
 export const TODAS_LAS_VISTAS: string[] = GRUPOS_VISTAS.flatMap((g) => g.vistas.map((v) => v.id));
@@ -103,6 +107,7 @@ export const vistaActual = (activeTab: string, anioView: string, reportesView: s
   if (activeTab === '2026' || activeTab === '2027') return `${activeTab}.${anioView}`;
   if (activeTab === 'reportes') return `reportes.${reportesView}`;
   if (activeTab === 'auditoria') return 'auditoria';
+  if (activeTab === 'ppi') return 'ppi';
   return null;
 };
 

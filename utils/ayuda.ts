@@ -893,6 +893,42 @@ export const TEMAS: Tema[] = [
     ],
   },
   {
+    id: 'ppi',
+    titulo: 'P.P.I.',
+    descripcion: 'Programas y Proyectos de Inversión',
+    vistas: ['ppi'],
+    preguntas: [
+      {
+        id: 'ppi.consultar',
+        pregunta: '¿Cómo veo un proyecto de inversión (P.P.I.)?',
+        resumen: 'En **P.P.I.** cada proyecto es una tarjeta; pulsa la tarjeta para ver su ficha completa.',
+        puntos: [
+          'Arriba: el total de la cartera, cuántos tienen clave vigente, lo autorizado, adjudicado, ejercido y pagado, y cuánto toca a cada año (2027 a 2031).',
+          'Filtra por la situación de la clave (**Vigente**, **Pendiente de autorización**…) o usa el buscador: nombre, área, enlace, clave o componente.',
+          'La ficha tiene tres partes: **Proyecto**, **Clave de cartera** y **Componentes**. Pulsa un componente para ver su reparto por año, fuente y avance.',
+          'El botón **Excel** baja la hoja con el acomodo de siempre, un renglón por componente.',
+        ],
+        ir: { vista: 'ppi', etiqueta: 'Ir a P.P.I.' },
+        claves: 'ppi p.p.i. proyectos de inversion cartera clave de cartera programa presupuestario consultar ver ficha',
+      },
+      {
+        id: 'ppi.capturar',
+        pregunta: '¿Cómo capturo o corrijo un P.P.I.?',
+        resumen: 'Abre la tarjeta del proyecto (o pulsa **Nuevo proyecto**), llena la ficha y pulsa **Guardar cambios**.',
+        pasos: [
+          'Pulsa la tarjeta del proyecto. Para uno nuevo, **Nuevo proyecto**.',
+          'Llena los datos del proyecto y de su **Clave de cartera** (situación, número de clave, ramo, programa, fecha y número de solicitud).',
+          'En **Componentes**, abre cada uno y escribe su monto, cuánto va en cada año, la fuente de financiamiento y el avance (autorizado, adjudicado, ejercido, pagado). Con **Agregar componente** sumas otro.',
+          'Pulsa **Guardar cambios** (o **Dar de alta** si es nuevo).',
+        ],
+        tip: 'Los pendientes por adjudicar, ejercer y pagar se calculan solos contra lo autorizado. Lo amarillo es aviso (sí deja guardar); lo rojo hay que corregirlo.',
+        requiere: 'captura',
+        ir: { vista: 'ppi', etiqueta: 'Ir a P.P.I.' },
+        claves: 'capturar editar corregir agregar nuevo proyecto componente monto anual autorizado adjudicado ejercido pagado ppi',
+      },
+    ],
+  },
+  {
     id: 'admin',
     titulo: 'Administración',
     descripcion: 'Usuarios, permisos, historial y bitácora',

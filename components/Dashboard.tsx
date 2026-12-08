@@ -11,7 +11,7 @@ import {
   Search, Filter, Layers, Sparkles, CalendarDays, ChevronRight, ChevronDown, RefreshCw,
   Users, Plane, Activity, Info, XCircle, Clock, Globe, UserPlus,
   LogIn, KeyRound, ShieldCheck, Monitor, Smartphone, Timer, CheckCircle2,
-  Eye, EyeOff, Copy, ShieldAlert, Mail, UserCog, Wand2, ClipboardCheck, UserX, UserCheck,
+  Eye, EyeOff, Copy, ShieldAlert, Mail, UserCog, Wand2, ClipboardCheck, Landmark, UserX, UserCheck,
   Camera, Upload, MousePointerClick, StickyNote, MessageSquarePlus, Inbox
 } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend, ComposedChart, Line, Area, AreaChart } from 'recharts';
@@ -40,6 +40,7 @@ import { PanelNotas, TIPOS_NOTA, fechaNota, fechaNotaDate, type NotaServicio } f
 import MisServicios, { datosFaltantes, type ColumnasContrato, type ItemBandeja } from './MisServicios';
 import DescargarReporte from './DescargarReporte';
 import Auditoria from './Auditoria';
+import PPI from './PPI';
 import AsistenteAyuda from './AsistenteAyuda';
 import Pagos2027, { type GuardadoPagos } from './Pagos2027';
 import Documentos2027 from './Documentos2027';
@@ -11869,6 +11870,25 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
           </div>
           )}
 
+          {/* ─ P.P.I. (ámbar) ─ */}
+          {ve('ppi') && (
+          <div className="mb-1">
+            <button
+              onClick={() => handleSidebarSelection('ppi')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[13px] font-bold tracking-wide transition-all group ${activeTab === 'ppi'
+                ? 'bg-amber-500/15 text-amber-200'
+                : 'text-white/80 hover:bg-white/5 hover:text-white'
+                }`}
+            >
+              <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-amber-500/20">
+                <Landmark className="h-3.5 w-3.5 text-amber-300" />
+              </span>
+              <span>P.P.I.</span>
+              {activeTab === 'ppi' && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-amber-300 flex-shrink-0" />}
+            </button>
+          </div>
+          )}
+
           {/* ─ Administración — sólo ADMIN ─ */}
           {isAdmin && (
             <div className="pt-2 mt-2 border-t border-white/8 space-y-1">
@@ -18373,6 +18393,7 @@ return (
 
             {/* ── AUDITORÍA ────────────────────────────────────────────────────── */}
             {activeTab === 'auditoria' && <Auditoria user={user} />}
+            {activeTab === 'ppi' && <PPI user={user} />}
 
             {/* ── REPORTES ─────────────────────────────────────────────────────── */}
             {activeTab === 'reportes' && (
