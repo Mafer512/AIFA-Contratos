@@ -30,6 +30,12 @@ export const FASES: readonly FaseProceso[] = [
   { estatus: 'Publicado Compras MX', inicio: 'Fecha inicio publicación', fin: 'Fecha fallo', area: 'DA' },
 ];
 
+/** Los mismos nombres, cortos, para botones y etiquetas. */
+export const FASES_CORTO = [
+  'Anexo técnico', 'En IM', 'Recepción de IM', 'Validación de IM', 'Envío a RM',
+  'Revisión DEFENSA', 'Observaciones DEFENSA', 'Doc. para publicación', 'Publicado',
+] as const;
+
 export const ESTATUS_ADJUDICADO = 'Adjudicado';
 export const ESTATUS_CANCELADO = 'Cancelado';
 

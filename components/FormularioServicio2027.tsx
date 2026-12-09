@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X, Loader2, CheckCircle2, Briefcase, CircleDollarSign, Gavel, FileSignature, CalendarRange, StickyNote,
-  Package, Wrench, ChevronDown, AlertTriangle, Info, Plus, Trash2,
+  Package, Wrench, ChevronDown, AlertTriangle, Info, Plus, Trash2, HelpCircle,
 } from 'lucide-react';
 import { FASES } from '../utils/avanceFase';
 import {
@@ -37,6 +37,8 @@ interface Props {
   folioSiguiente?: string;
   renderEstatus: (valor: string, onChange: (v: string) => void) => React.ReactNode;
   onCerrar: () => void;
+  /** Abre la guía de qué va en cada campo, encima de la ficha. */
+  onAyuda?: () => void;
   /** Contratos adicionales del servicio (el 2, el 3…). */
   contratosExtra?: ContratoExtra[];
   /** null: cargando; false: falta la tabla (migración 20261209000000). */
@@ -85,7 +87,7 @@ const moneda = (t: string) => {
 const FormularioServicio2027: React.FC<Props> = ({
   modo, row = {}, anio, columnas, tipoInicial, responsableInicial, responsables, responsableFijo,
   sugerencias, folioSiguiente, renderEstatus, contratosExtra = [], contratosDisponibles = null, pagadoContrato, puedeQuitarContrato,
-  onCerrar, onGuardar,
+  onCerrar, onAyuda, onGuardar,
 }) => {
   const campos = useMemo(() => camposDisponibles(columnas), [columnas]);
   const faltantes = useMemo(() => columnasFaltantes(columnas), [columnas]);
@@ -391,7 +393,7 @@ const FormularioServicio2027: React.FC<Props> = ({
     : String(row['Nombre del Servicio.'] ?? '');
 
   return (
-    <div className="fixed inset-0 z-[9997] flex items-center justify-center p-2 sm:p-4" style={{ backgroundColor: 'rgba(15,23,42,0.6)', backdropFilter: 'blur(3px)' }} onClick={cerrar}>
+    <div className="fixed inset-0 z-[9997] flex items-center justify-center p-2 sm:p-4" style={{ margin: 0, backgroundColor: 'rgba(15,23,42,0.6)', backdropFilter: 'blur(3px)' }} onClick={cerrar}>
       <form
         role="dialog"
         aria-modal="true"
@@ -409,9 +411,16 @@ const FormularioServicio2027: React.FC<Props> = ({
             </div>
             {subtitulo && <p className="text-xs text-emerald-100/80 mt-0.5 leading-snug line-clamp-2">{subtitulo}</p>}
           </div>
-          <button type="button" onClick={cerrar} aria-label="Cerrar" className="w-8 h-8 flex-shrink-0 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/20">
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex flex-shrink-0 items-center gap-2">
+            {onAyuda && (
+              <button type="button" onClick={onAyuda} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/10 px-3 text-xs font-bold hover:bg-white/20">
+                <HelpCircle className="h-4 w-4 text-[#E2C799]" /> Ayuda
+              </button>
+            )}
+            <button type="button" onClick={cerrar} aria-label="Cerrar" className="w-8 h-8 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/20">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         <div ref={cuerpoRef} className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-6 py-5 space-y-6">

@@ -42,6 +42,7 @@ import DescargarReporte from './DescargarReporte';
 import Auditoria from './Auditoria';
 import PPI from './PPI';
 import AsistenteAyuda from './AsistenteAyuda';
+import { ANIOS_GUIA } from '../utils/guiaMisServicios';
 import Pagos2027, { type GuardadoPagos } from './Pagos2027';
 import Documentos2027 from './Documentos2027';
 import { revisoSugerido, type Documento2027, type PersonaDoc } from '../utils/documentos2027';
@@ -15205,6 +15206,14 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
                     seguimiento={anioActivo === 2027 ? renderCalendarioSeguimiento : undefined}
                     folioDe={anioActivo === 2027 ? (row) => (String(row['No. GPYC'] ?? '').trim() || null) : undefined}
                     folioSiguiente={anioActivo === 2027 ? siguienteFolio(estatusAnioData) : undefined}
+                    ayuda={{
+                      anios: ANIOS_GUIA.filter((a) => ve(`${a}.mis`)),
+                      puedeCapturar: canManageRecords,
+                      destino: (a) => {
+                        if (a === 2026) return ve('2026.estatus') ? { etiqueta: 'Ir a Estatus servicios', ir: () => irDesdeAyuda('2026.estatus', 'tabla') } : undefined;
+                        return ve('2027.pagos') ? { etiqueta: 'Ir a Pagos 2027', ir: () => irDesdeAyuda('2027.pagos') } : undefined;
+                      },
+                    }}
                   />
                 )}
 

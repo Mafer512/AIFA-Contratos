@@ -2,16 +2,18 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight, CheckCircle2, Clock, AlertTriangle, ShieldAlert, FileText, StickyNote, X, Loader2, Search,
   CalendarClock, Play, Ban, Undo2, Lock, ClipboardEdit, Inbox, Hourglass, Plus, Pencil, Package, Wrench,
-  LayoutGrid, CalendarDays, Files,
+  LayoutGrid, CalendarDays, Files, HelpCircle,
 } from 'lucide-react';
 import {
-  FASES, INDICE_ADJUDICADO, INDICE_CANCELADO, ESTATUS_CANCELADO, planAvanzar, valoresPrevios, aISO, deISO,
+  FASES, FASES_CORTO as CORTO, INDICE_ADJUDICADO, INDICE_CANCELADO, ESTATUS_CANCELADO, planAvanzar, valoresPrevios, aISO, deISO,
   type EstadoServicio, type Alerta,
 } from '../utils/avanceFase';
 import { claveContrato } from '../utils/fichaServicio';
 import { numeroFolio, type TipoContratacion } from '../utils/servicio2027';
 import { contratosExtraDe, type CambiosContratos, type ContratoExtra } from '../utils/contratosExtra';
+import { ANIOS_GUIA, type AnioGuia } from '../utils/guiaMisServicios';
 import FormularioServicio2027 from './FormularioServicio2027';
+import GuiaMisServicios, { type TemaGuia } from './GuiaMisServicios';
 
 // "Mis servicios": la bandeja de cada responsable. En vez de buscar celdas en
 // una tabla de 65 columnas, cada servicio dice en qué fase va, qué pide
@@ -90,12 +92,16 @@ interface Props {
   folioDe?: (row: Record<string, any>) => string | null;
   /** 2027: el número que probablemente le tocará al siguiente. */
   folioSiguiente?: string;
+  /** La ventana de ayuda: qué años explica y a dónde puede llevar. */
+  ayuda: {
+    anios: readonly AnioGuia[];
+    puedeCapturar: boolean;
+    destino: (anio: AnioGuia) => { etiqueta: string; ir: () => void } | undefined;
+  };
 }
 
-const CORTO = [
-  'Anexo técnico', 'En IM', 'Recepción de IM', 'Validación de IM', 'Envío a RM',
-  'Revisión DEFENSA', 'Observaciones DEFENSA', 'Doc. para publicación', 'Publicado',
-];
+/** Se quita el punto del botón Ayuda cuando la persona ya la abrió una vez. */
+const LLAVE_AYUDA = 'mis-servicios.ayudaVista';
 
 const fmt = (d: Date | null) =>
   d ? d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' }).replace('.', '') : '—';
@@ -147,8 +153,8 @@ const etiquetaEtapa = (e: EstadoServicio) => {
 
 // ── Ventana base ────────────────────────────────────────────────────────────
 
-const Ventana: React.FC<{ titulo: string; subtitulo?: string; onCerrar: () => void; children: React.ReactNode; ancho?: string }> = ({
-  titulo, subtitulo, onCerrar, children, ancho = 'max-w-lg',
+const Ventana: React.FC<{ titulo: string; subtitulo?: string; onCerrar: () => void; onAyuda?: () => void; children: React.ReactNode; ancho?: string }> = ({
+  titulo, subtitulo, onCerrar, onAyuda, children, ancho = 'max-w-lg',
 }) => {
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onCerrar(); };
@@ -156,16 +162,23 @@ const Ventana: React.FC<{ titulo: string; subtitulo?: string; onCerrar: () => vo
     return () => window.removeEventListener('keydown', k);
   }, [onCerrar]);
   return (
-    <div className="fixed inset-0 z-[9997] flex items-center justify-center p-3 sm:p-4" style={{ backgroundColor: 'rgba(15,23,42,0.6)', backdropFilter: 'blur(3px)' }} onClick={onCerrar}>
+    <div className="fixed inset-0 z-[9997] flex items-center justify-center p-3 sm:p-4" style={{ margin: 0, backgroundColor: 'rgba(15,23,42,0.6)', backdropFilter: 'blur(3px)' }} onClick={onCerrar}>
       <div role="dialog" aria-modal="true" aria-label={titulo} className={`bg-white rounded-3xl shadow-2xl w-full ${ancho} max-h-[92vh] flex flex-col overflow-hidden`} onClick={(e) => e.stopPropagation()}>
         <div className="px-5 py-4 text-white flex items-start justify-between gap-3" style={{ background: 'linear-gradient(120deg, #0F4C3A, #1B3A5E)' }}>
           <div className="min-w-0">
             <h3 className="text-base font-bold leading-snug">{titulo}</h3>
             {subtitulo && <p className="text-xs text-emerald-100/80 mt-0.5 leading-snug">{subtitulo}</p>}
           </div>
-          <button onClick={onCerrar} aria-label="Cerrar" className="w-8 h-8 flex-shrink-0 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/20">
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex flex-shrink-0 items-center gap-2">
+            {onAyuda && (
+              <button type="button" onClick={onAyuda} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/10 px-3 text-xs font-bold hover:bg-white/20">
+                <HelpCircle className="h-4 w-4 text-[#E2C799]" /> Ayuda
+              </button>
+            )}
+            <button onClick={onCerrar} aria-label="Cerrar" className="w-8 h-8 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/20">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
         <div className="p-5 overflow-y-auto">{children}</div>
       </div>
@@ -182,10 +195,11 @@ const AvanzarFase: React.FC<{
   item: ItemBandeja;
   columnaEstatus: string;
   onCerrar: () => void;
+  onAyuda: () => void;
   onListo: (previos: Record<string, any>, descripcion: string, pideAdjudicacion: boolean) => void;
   onAplicar: Props['onAplicar'];
   onNota: Props['onNota'];
-}> = ({ item, columnaEstatus, onCerrar, onListo, onAplicar, onNota }) => {
+}> = ({ item, columnaEstatus, onCerrar, onAyuda, onListo, onAplicar, onNota }) => {
   const { indice } = item.estado;
   const actual = indice >= 0 ? FASES[indice] : null;
   const faltaInicio = !!actual && !deISO(item.row[actual.inicio]);
@@ -235,7 +249,7 @@ const AvanzarFase: React.FC<{
   };
 
   return (
-    <Ventana titulo={cancelando ? 'Cancelar el servicio' : indice < 0 ? 'Iniciar el proceso' : 'Avanzar de fase'} subtitulo={item.nombre} onCerrar={onCerrar}>
+    <Ventana titulo={cancelando ? 'Cancelar el servicio' : indice < 0 ? 'Iniciar el proceso' : 'Avanzar de fase'} subtitulo={item.nombre} onCerrar={onCerrar} onAyuda={onAyuda}>
       {!cancelando ? (
         <form onSubmit={avanzar} noValidate className="space-y-4">
           <div className="flex items-center gap-2 flex-wrap">
@@ -333,9 +347,10 @@ const DatosContrato: React.FC<{
   sugerencias: Props['sugerencias'];
   anio: number;
   onCerrar: () => void;
+  onAyuda: () => void;
   onListo: (previos: Record<string, any>) => void;
   onAplicar: Props['onAplicar'];
-}> = ({ item, columnas: c, sugerencias, anio, onCerrar, onListo, onAplicar }) => {
+}> = ({ item, columnas: c, sugerencias, anio, onCerrar, onAyuda, onListo, onAplicar }) => {
   const r = item.row;
   const txt = (col: string | null) => (col ? String(r[col] ?? '').trim().replace(/^n\/?a$/i, '') : '');
   const fechaDe = (col: string | null) => (col && deISO(r[col]) ? String(r[col]).slice(0, 10) : '');
@@ -385,7 +400,7 @@ const DatosContrato: React.FC<{
   };
 
   return (
-    <Ventana titulo="Datos del contrato" subtitulo={item.nombre} onCerrar={onCerrar} ancho="max-w-2xl">
+    <Ventana titulo="Datos del contrato" subtitulo={item.nombre} onCerrar={onCerrar} onAyuda={onAyuda} ancho="max-w-2xl">
       <form onSubmit={guardar} noValidate className="space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {c.contrato && (
@@ -470,13 +485,22 @@ type FiltroTipo = 'todos' | TipoContratacion;
 
 const MisServicios: React.FC<Props> = ({
   anio, items: todosLosItems, columnaEstatus, columnas, sugerencias, responsables, filtroResponsable, onFiltroResponsable,
-  onAplicar, onNota, onAbrirFicha, onAbrirNotas, tipoDe, captura, seguimiento, folioDe, folioSiguiente,
+  onAplicar, onNota, onAbrirFicha, onAbrirNotas, tipoDe, captura, seguimiento, folioDe, folioSiguiente, ayuda,
 }) => {
   const [filtro, setFiltro] = useState<Filtro>('atencion');
   const [filtroTipo, setFiltroTipo] = useState<FiltroTipo>('todos');
   const [vista, setVista] = useState<'servicios' | 'seguimiento'>('servicios');
   const [editando, setEditando] = useState<string | null>(null);
   const [creando, setCreando] = useState(false);
+  const [guia, setGuia] = useState<TemaGuia | null>(null);
+  const [guiaNueva, setGuiaNueva] = useState(() => {
+    try { return !localStorage.getItem(LLAVE_AYUDA); } catch { return false; }
+  });
+  const abrirGuia = (tema: TemaGuia) => {
+    setGuia(tema);
+    setGuiaNueva(false);
+    try { localStorage.setItem(LLAVE_AYUDA, '1'); } catch { /* sin almacenamiento: no pasa nada */ }
+  };
   const cuentaTipo = useMemo(() => ({
     todos: todosLosItems.length,
     'Adquisición': tipoDe ? todosLosItems.filter((i) => tipoDe(i.row) === 'Adquisición').length : 0,
@@ -579,16 +603,30 @@ const MisServicios: React.FC<Props> = ({
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 lg:justify-end xl:flex-nowrap xl:flex-shrink-0">
           {responsables && onFiltroResponsable && (
             <label className="flex items-center gap-2 text-sm">
               <span className="text-slate-500 font-semibold">Responsable</span>
-              <select value={filtroResponsable ?? ''} onChange={(e) => onFiltroResponsable(e.target.value)} className="px-3 py-2 border border-slate-200 rounded-xl bg-white text-slate-700 font-semibold focus:outline-none focus:ring-2 focus:ring-[#0F4C3A]/25">
+              <select value={filtroResponsable ?? ''} onChange={(e) => onFiltroResponsable(e.target.value)} className="max-w-[13rem] px-3 py-2 border border-slate-200 rounded-xl bg-white text-slate-700 font-semibold focus:outline-none focus:ring-2 focus:ring-[#0F4C3A]/25">
                 <option value="">Todos</option>
                 {responsables.map((r) => <option key={r} value={r}>{r}</option>)}
               </select>
             </label>
           )}
+          <button
+            type="button"
+            onClick={() => abrirGuia('pasos')}
+            title={`Cómo se llena Mis servicios ${anio}`}
+            className="relative inline-flex items-center gap-1.5 whitespace-nowrap px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-600 hover:bg-slate-50 hover:text-[#0F4C3A] shadow-sm"
+          >
+            <HelpCircle className="h-4 w-4" /> Ayuda: ¿cómo se llena?
+            {guiaNueva && (
+              <span className="absolute -top-1 -right-1 flex h-3 w-3" aria-hidden="true">
+                <span className="absolute inline-flex h-full w-full animate-ping motion-reduce:hidden rounded-full bg-[#B38E5D] opacity-75" />
+                <span className="relative inline-flex h-3 w-3 rounded-full bg-[#B38E5D] ring-2 ring-white" />
+              </span>
+            )}
+          </button>
           {captura?.puedeAgregar && (
             <button
               type="button"
@@ -830,6 +868,7 @@ const MisServicios: React.FC<Props> = ({
           item={itemAvance}
           columnaEstatus={columnaEstatus}
           onCerrar={() => setAvanzando(null)}
+          onAyuda={() => abrirGuia('fases')}
           onAplicar={onAplicar}
           onNota={onNota}
           onListo={(previos, descripcion, pideAdjudicacion) => {
@@ -857,6 +896,7 @@ const MisServicios: React.FC<Props> = ({
           contratosDisponibles={captura.contratos.disponibles}
           pagadoContrato={captura.contratos.pagado}
           puedeQuitarContrato={captura.contratos.puedeQuitar}
+          onAyuda={() => abrirGuia('datos')}
           onCerrar={() => { setCreando(false); setEditando(null); altaPendiente.current = null; }}
           onGuardar={async (datos, contratos) => {
             if (creando) {
@@ -908,11 +948,24 @@ const MisServicios: React.FC<Props> = ({
           sugerencias={sugerencias}
           anio={anio}
           onCerrar={() => setContratoDe(null)}
+          onAyuda={() => abrirGuia('datos')}
           onAplicar={onAplicar}
           onListo={(previos) => {
             setUltimo({ key: itemContrato.key, nombre: itemContrato.nombre, previos, descripcion: 'Datos del contrato guardados' });
             setContratoDe(null);
           }}
+        />
+      )}
+
+      {guia && (
+        <GuiaMisServicios
+          anioInicial={ANIOS_GUIA.find((a) => a === anio) ?? 2026}
+          anios={ayuda.anios}
+          temaInicial={guia}
+          puedeCapturar={ayuda.puedeCapturar}
+          // Encima de una ventana a medio llenar no se ofrece irse a otra pantalla.
+          destino={creando || itemEdicion || itemContrato || itemAvance ? undefined : ayuda.destino}
+          onCerrar={() => setGuia(null)}
         />
       )}
     </div>

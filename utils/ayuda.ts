@@ -205,6 +205,19 @@ export const TEMAS: Tema[] = [
         claves: 'bandeja mis servicios tarjetas pendientes trabajo asignados',
       },
       {
+        id: 'mis.llenar',
+        pregunta: '¿Cómo se llena Mis servicios en 2026 y en 2027?',
+        resumen: 'Cada año se llena distinto, y la pantalla tiene su propia guía: el botón **Ayuda: ¿cómo se llena?**, arriba a la derecha.',
+        puntos: [
+          '**2026:** en la tarjeta avanzas la fase y llenas los datos del contrato; lo demás (nombre, gerencia, montos, fechas del procedimiento) va en **Estatus servicios → Tabla**.',
+          '**2027:** todo va en la ficha, con **Nuevo** o **Editar**. Ya no hay tabla.',
+          'La guía trae el paso a paso, qué va en cada dato con ejemplos, las 9 fases y qué hacer con cada aviso.',
+        ],
+        tip: 'Mientras llenas una ventana, el botón **Ayuda** de arriba abre la guía sin perder lo que llevas escrito.',
+        ir: { vista: MIS, etiqueta: 'Ir a Mis servicios' },
+        claves: 'como se llena llenar guia instrucciones manual capturar diferencia 2026 2027 que pongo campo ejemplo',
+      },
+      {
         id: 'mis.ficha2027',
         pregunta: '¿Cómo agrego o edito un servicio o una adquisición de 2027?',
         resumen: 'En 2027 ya no se edita una tabla: todo se captura con una ficha desde **Mis servicios 2027**.',
@@ -294,10 +307,11 @@ export const TEMAS: Tema[] = [
       {
         id: 'mis.deshacer',
         pregunta: 'Me equivoqué al avanzar, ¿cómo lo deshago?',
-        resumen: 'Tienes 20 segundos para deshacerlo con un clic; después se corrige en la tabla de Estatus.',
+        resumen: 'Tienes 20 segundos para deshacerlo con un clic; después se corrige a mano.',
         pasos: [
           'Justo después de guardar aparece abajo un aviso oscuro: pulsa **Deshacer**.',
-          'Si ya pasó el tiempo, abre **Estatus servicios → Tabla**, pulsa **Editar** y corrige las fechas y el estatus del servicio.',
+          'Si ya pasó el tiempo, en 2026 abre **Estatus servicios → Tabla**, pulsa **Editar** y corrige las fechas y el estatus del servicio.',
+          'En 2027 pulsa **Editar** en su tarjeta: corrige el estatus y las fechas en **Cronograma (Diagrama de Gantt)**.',
         ],
         tip: 'Todos los cambios quedan registrados en el Historial, con quién los hizo y cuándo.',
         requiere: 'captura',
@@ -324,7 +338,7 @@ export const TEMAS: Tema[] = [
         pregunta: 'No me aparece ningún servicio, ¿por qué?',
         resumen: 'Tu bandeja muestra los servicios en los que apareces como **Responsable**.',
         pasos: [
-          'Un administrador u operador te los asigna en **Estatus servicios**, columna **Responsable**.',
+          'Un administrador u operador te los asigna: en 2026 en **Estatus servicios**, columna **Responsable**; en 2027 en la ficha del servicio, campo **Responsable GPYC**.',
           'Cuando te asignen uno, aparecerá en tu bandeja.',
         ],
         tip: 'Si una tarjeta dice **Sólo lectura** con un candado, es de otro responsable: puedes verla pero no cambiarla.',
