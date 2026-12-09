@@ -94,6 +94,7 @@ const casos = [
   [OPERADOR, 'agregar otra opción de estatus', 'estatus.opcion'],
   [OPERADOR, 'agregar una adquisición de 2027', 'mis.ficha2027'],
   [OPERADOR, 'registrar pagos 2027', 'pagos.2027'],
+  [OPERADOR, 'agregar otro contrato al mismo servicio', 'mis.otroContrato'],
   [LECTURA, 'pedir número de memorándum', 'pagos.documentos2027'],
   [OPERADOR, 'el estatus no está en la lista', 'estatus.opcion'],
   [ADMIN, 'quien esta conectado', 'admin.bitacora'],

@@ -45,7 +45,11 @@ import AsistenteAyuda from './AsistenteAyuda';
 import Pagos2027, { type GuardadoPagos } from './Pagos2027';
 import Documentos2027 from './Documentos2027';
 import { revisoSugerido, type Documento2027, type PersonaDoc } from '../utils/documentos2027';
-import { aNumero, COLUMNA_MAXIMO, type PagoMes, type ContratoPagos } from '../utils/pagos2027';
+import { aNumero, montoContrato, COLUMNA_MAXIMO, type PagoMes, type ContratoPagos } from '../utils/pagos2027';
+import {
+  limpiarContratoExtra, contratosExtraDe, terminoConExtras, tienePagos, pagadoDe, tituloContrato, FECHAS_CONTRATO_EXTRA,
+  type ContratoExtra, type PagoMesExtra, type CambiosContratos,
+} from '../utils/contratosExtra';
 import SelectorPermisos, { type Permisos } from './PermisosVistas';
 import { puedeVer, primeraVista, destinoDeVista, vistaActual, resumenModulos, normalizarModulos, GRUPOS_VISTAS } from '../utils/vistas';
 import { estadoServicio, duracionesTipicas, valoresPrevios, INDICE_ADJUDICADO } from '../utils/avanceFase';
@@ -1685,6 +1689,34 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
       })));
       setPagos2027Mensual((m.data ?? []) as PagoMes[]);
       setPagos2027Disponible(true);
+    })();
+    return () => { vivo = false; };
+  }, [activeTab, activeAnioView]);
+
+  // ── Contratos adicionales 2027 ──────────────────────────────────────────────
+  // Los servicios con más de un contrato en el año. Se usan en Mis servicios,
+  // Pagos, la Ficha y el calendario, así que se cargan con cualquier vista.
+  const [contratosExtra, setContratosExtra] = useState<ContratoExtra[]>([]);
+  const [pagosExtra, setPagosExtra] = useState<PagoMesExtra[]>([]);
+  // null: cargando; false: faltan las tablas (migración 20261209000000).
+  const [contratosExtraDisponible, setContratosExtraDisponible] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (activeTab !== '2027') return;
+    let vivo = true;
+    (async () => {
+      const [c, m] = await Promise.all([
+        supabase.from('contratos_extra_2027').select('*'),
+        supabase.from('contratos_extra_2027_mensual').select('*'),
+      ]);
+      if (!vivo) return;
+      if (c.error || m.error) {
+        console.error('Contratos adicionales 2027:', c.error ?? m.error);
+        setContratosExtraDisponible(false);
+        return;
+      }
+      setContratosExtra((c.data ?? []).map(limpiarContratoExtra));
+      setPagosExtra((m.data ?? []) as PagoMesExtra[]);
+      setContratosExtraDisponible(true);
     })();
     return () => { vivo = false; };
   }, [activeTab, activeAnioView]);
@@ -8108,6 +8140,18 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
       montoEjercido: pagos.reduce((n, p) => n + p.paid, 0),
       pagosMensuales: sumarMeses(pagos),
       contratosPago: pagos.map((p) => p.contrato).filter(Boolean),
+      contratosExtra: anioActivo === 2027
+        ? contratosExtraDe(idServicio(row) ?? -1, contratosExtra).map((c, i) => ({
+            titulo: tituloContrato(i),
+            noContrato: c.no_contrato ?? undefined,
+            proveedor: c.proveedor ?? undefined,
+            vigenciaInicio: c.vigencia_inicio ?? undefined,
+            vigenciaTermino: c.vigencia_termino ?? undefined,
+            monto: montoContrato(c.monto_maximo, c) ?? undefined,
+            pagado: pagadoDe(c.id, pagosExtra),
+            garantiasFaltantes: [c.garantia_cumplimiento, c.poliza_rc, c.garantia_calidad].filter((ok) => !ok).length,
+          }))
+        : undefined,
       penas: leer(camposFichaServicio.penas),
       incidencias: leer('Incidencias del servicio'),
       notas: notasDisponibles ? (notasPorServicio.get(idServicio(row) ?? -1) ?? []) : undefined,
@@ -8135,7 +8179,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
     estatus2026ServiceNameFieldSummary, estatus2026TableColumns, estatus2026StatusFieldSummary,
     estatus2026SubdirFieldSummary, estatus2026GerenciaFieldSummary,
     camposFichaServicio, pagosPorServicio, getEstatus2026PaymentRequirementState,
-    notasDisponibles, notasPorServicio, colorDeEstatus, estatusExtras,
+    notasDisponibles, notasPorServicio, colorDeEstatus, estatusExtras, anioActivo, contratosExtra, pagosExtra,
   ]);
 
   /**
@@ -8265,7 +8309,12 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
           columnaEstatus: colEstatus,
           tipicas: duracionTipicaFases,
           actualizado: actualizado && !Number.isNaN(actualizado.getTime()) ? actualizado : null,
-          vigenciaTermino: columnasContrato.vigenciaTermino ? parseFechaFlexible(row[columnasContrato.vigenciaTermino]) : null,
+          // Con varios contratos cuenta el que termina más tarde: si el
+          // segundo sigue vigente, el servicio no está vencido.
+          vigenciaTermino: terminoConExtras(
+            columnasContrato.vigenciaTermino ? parseFechaFlexible(row[columnasContrato.vigenciaTermino]) : null,
+            anioActivo === 2027 && id !== null ? contratosExtraDe(id, contratosExtra) : [],
+          ),
           garantiasFaltantes: adjudicado ? [req.garantiaOk, req.polizaOk, req.calidadOk].filter((ok) => !ok).length : 0,
           datosFaltantes: adjudicado ? datosFaltantes(row, columnasContrato) : [],
         }),
@@ -8279,6 +8328,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
     estatusAnioData, estatus2026EstatusColumnField, user.responsable, isAdmin, viewAllServices, filtroRespBandeja,
     mismoResponsable, getEstatus2026PaymentRequirementState, duracionTipicaFases, columnasContrato, puedeEditarFila,
     notasPorServicio, estatus2026ServiceNameFieldSummary, estatus2026GerenciaFieldSummary, colorDeEstatus, estatusExtras,
+    anioActivo, contratosExtra,
   ]);
 
   /**
@@ -9164,6 +9214,20 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
             resource: { color: colorFase(col) ?? colorRubro(col), serviceName, type: label },
           });
         });
+        contratosExtraDe(Number(row.ID), contratosExtra).forEach((c, i) => {
+          const nombreContrato = `${serviceName} (${tituloContrato(i)})`;
+          FECHAS_CONTRATO_EXTRA.forEach(({ campo, etiqueta, columna }) => {
+            const date = parseFechaFlexible(c[campo]);
+            if (!date) return;
+            events.push({
+              title: `${etiqueta}: ${nombreContrato}`,
+              start: date,
+              end: date,
+              allDay: true,
+              resource: { color: colorFase(columna) ?? colorRubro(columna), serviceName: nombreContrato, type: etiqueta },
+            });
+          });
+        });
       });
       return events;
     }
@@ -9203,7 +9267,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
     });
 
     return events;
-  }, [estatusAnioData, estatus2026ServiceNameFieldSummary, anioActivo]);
+  }, [estatusAnioData, estatus2026ServiceNameFieldSummary, anioActivo, contratosExtra]);
   // ── END CALENDAR EVENTS ESTATUS_2026 ──────────────────────────────────────
 
   const sortedProceduresData = useMemo(() => {
@@ -11476,6 +11540,70 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
   );
 
   /**
+   * Guarda los contratos adicionales de un servicio de 2027 (altas, cambios,
+   * bajas y sus pagos por mes). Se puede repetir si algo falla a la mitad: las
+   * altas llevan su id desde aquí, así que reintentar no las duplica.
+   */
+  const guardarContratosExtra = async (row: Record<string, any>, cambios: CambiosContratos): Promise<string | null> => {
+    if (!canManageRecords) return 'Tu perfil es de solo lectura.';
+    const servicioId = Number(row.ID);
+    const traducir = (e: { code?: string; message?: string }) =>
+      e.code === '42501' ? 'No se guardaron los contratos: este servicio es de otro responsable, o tu perfil no puede capturar.'
+        : e.code === '23514' ? 'No se guardaron los contratos: revisa que la vigencia no termine antes de empezar, que no haya cantidades negativas ni deductivas mayores que lo pagado.'
+          : `No se pudieron guardar los contratos: ${e.message ?? 'error desconocido'}`;
+    const registrar = (action: 'INSERT' | 'UPDATE' | 'DELETE', id: string, before: Record<string, any> | null, after: Record<string, any> | null) =>
+      void logChange({ table: 'contratos_extra_2027', action, recordId: id, before, after });
+    const reemplazar = (filas: Record<string, any>[]) => {
+      const limpias = filas.map(limpiarContratoExtra);
+      setContratosExtra((prev) => [...prev.filter((c) => !limpias.some((l) => l.id === c.id)), ...limpias]);
+    };
+
+    if (cambios.altas.length) {
+      const { data, error } = await supabase.from('contratos_extra_2027')
+        .upsert(cambios.altas.map((a) => ({ ...a, servicio_id: servicioId })), { onConflict: 'id' }).select();
+      if (error) return traducir(error);
+      if ((data?.length ?? 0) < cambios.altas.length) return traducir({ code: '42501' });
+      reemplazar(data!);
+      data!.forEach((d: any) => registrar('INSERT', d.id, null, d));
+    }
+    for (const { id, datos } of cambios.cambios) {
+      const { data, error } = await supabase.from('contratos_extra_2027').update(datos).eq('id', id).select();
+      if (error) return traducir(error);
+      if (!data?.length) return 'No se guardó: el contrato ya no existe o no tienes permiso. Recarga la página.';
+      const antes = contratosExtra.find((c) => c.id === id) as Record<string, any> | undefined;
+      reemplazar(data);
+      registrar('UPDATE', id, Object.fromEntries(Object.keys(datos).map((k) => [k, antes?.[k] ?? null])), datos);
+    }
+    if (cambios.meses.length) {
+      const { data, error } = await supabase.from('contratos_extra_2027_mensual')
+        .upsert(cambios.meses, { onConflict: 'contrato_id,mes' }).select();
+      if (error) return traducir(error);
+      if ((data?.length ?? 0) < cambios.meses.length) return traducir({ code: '42501' });
+      const guardados = data as PagoMesExtra[];
+      setPagosExtra((prev) => [
+        ...prev.filter((x) => !guardados.some((g) => g.contrato_id === x.contrato_id && g.mes === x.mes)),
+        ...guardados,
+      ]);
+      Array.from(new Set(guardados.map((g) => g.contrato_id))).forEach((id) => registrar('UPDATE', id, null,
+        Object.fromEntries(guardados.filter((g) => g.contrato_id === id).map((g) => [`mes ${g.mes}`, `programado ${g.programado} · pagado ${Number(g.preventivos) + Number(g.correctivos_detectados) + Number(g.correctivos) - Number(g.deductivas)}`]))));
+    }
+    // Las que ya no están es porque se quitaron en un intento anterior.
+    const bajas = cambios.bajas.filter((id) => contratosExtra.some((c) => c.id === id));
+    if (bajas.length) {
+      const { data, error } = await supabase.from('contratos_extra_2027').delete().in('id', bajas).select('id');
+      if (error) return traducir(error);
+      const idas = (data ?? []).map((d: any) => String(d.id));
+      idas.forEach((id) => registrar('DELETE', id, (contratosExtra.find((c) => c.id === id) as Record<string, any> | undefined) ?? null, null));
+      setContratosExtra((prev) => prev.filter((c) => !idas.includes(c.id)));
+      setPagosExtra((prev) => prev.filter((x) => !idas.includes(x.contrato_id)));
+      if (idas.length < bajas.length) return 'No se quitó el contrato: ya tiene pagos registrados y sólo un administrador puede quitarlo.';
+    }
+    return null;
+  };
+
+  const puedeQuitarContratoExtra = (id: string) => isAdmin || !tienePagos(id, pagosExtra);
+
+  /**
    * Guarda la ficha de pagos de un contrato de 2027: lo propio de pagos en
    * sus tablas y el monto máximo en el servicio (es el mismo número que usa
    * todo lo demás). Sólo llega lo que cambió.
@@ -11519,7 +11647,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
         after: Object.fromEntries(guardados.map((g) => [`mes ${g.mes}`, `programado ${g.programado} · pagado ${Number(g.preventivos) + Number(g.correctivos_detectados) + Number(g.correctivos) - Number(g.deductivas)}`])),
       });
     }
-    return null;
+    return datos.extras ? guardarContratosExtra(row, datos.extras) : null;
   };
 
   // ── Documentos 2027 ─────────────────────────────────────────────────────────
@@ -11576,8 +11704,8 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
   // ── Captura con formulario (Mis servicios 2027) ─────────────────────────────
 
   /** Alta de un servicio o adquisición desde "+ Nuevo". La bitácora la escribe el trigger de la tabla. */
-  const crearServicioAnio = async (datos: Record<string, any>): Promise<string | null> => {
-    if (!canManageRecords) return 'Tu perfil es de solo lectura.';
+  const crearServicioAnio = async (datos: Record<string, any>): Promise<{ row?: Record<string, any>; error?: string }> => {
+    if (!canManageRecords) return { error: 'Tu perfil es de solo lectura.' };
     const registro: Record<string, any> = { ...datos };
     if (!registro['Responsable'] && user.responsable && !isAdmin) registro['Responsable'] = user.responsable;
     // El número interno lo pone la base (trigger, sin choques entre dos altas a
@@ -11586,12 +11714,14 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
     const { data, error } = await supabase.from(tablaEstatusAnio).insert([registro]).select().single();
     if (error) {
       console.error('Alta de servicio:', error);
-      return error.code === '42501'
-        ? 'No se agregó: tu perfil sólo puede dar de alta servicios a tu nombre.'
-        : `No se pudo agregar: ${error.message}`;
+      return {
+        error: error.code === '42501'
+          ? 'No se agregó: tu perfil sólo puede dar de alta servicios a tu nombre.'
+          : `No se pudo agregar: ${error.message}`,
+      };
     }
     setEstatusAnioData((prev) => [...prev, data as Record<string, any>]);
-    return null;
+    return { row: data as Record<string, any> };
   };
 
   const sugerenciasFicha = (() => {
@@ -11619,6 +11749,13 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
       />
     ),
     onCrear: crearServicioAnio,
+    contratos: {
+      todos: contratosExtra,
+      disponibles: contratosExtraDisponible,
+      pagado: (id: string) => pagadoDe(id, pagosExtra),
+      puedeQuitar: puedeQuitarContratoExtra,
+      onGuardar: guardarContratosExtra,
+    },
   } : undefined;
 
   return (
@@ -17305,6 +17442,11 @@ return (
                     contratos={pagos2027Contratos}
                     mensual={pagos2027Mensual}
                     disponible={pagos2027Disponible}
+                    extras={contratosExtra}
+                    mensualExtra={pagosExtra}
+                    extrasDisponible={contratosExtraDisponible}
+                    puedeQuitarContrato={puedeQuitarContratoExtra}
+                    sugerenciasProveedor={sugerenciasFicha['Proveedor'] ?? []}
                     puedeEditar={puedeEditarFila}
                     colorDeEstatus={(e) => colorDeEstatus(e)}
                     onGuardar={guardarPagos2027}

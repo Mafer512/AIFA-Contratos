@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X, Loader2, CheckCircle2, Briefcase, CircleDollarSign, Gavel, FileSignature, CalendarRange, StickyNote,
-  Package, Wrench, ChevronDown, AlertTriangle, Info,
+  Package, Wrench, ChevronDown, AlertTriangle, Info, Plus, Trash2,
 } from 'lucide-react';
 import { FASES } from '../utils/avanceFase';
 import {
@@ -9,6 +9,11 @@ import {
   registroNuevo, validarFicha, estatusGeneral, TIPOS_CONTRATACION,
   type CampoFicha, type SeccionFicha, type ValoresFicha, type TipoContratacion, type EstatusGeneral,
 } from '../utils/servicio2027';
+import {
+  CAMPOS_CONTRATO_EXTRA, borradorDe, borradorNuevo, cambiosContratos, sinCambiosContratos, validarContratos, tituloContrato,
+  type BorradorContrato, type CambiosContratos, type ContratoExtra,
+} from '../utils/contratosExtra';
+import { formatoMoneda } from '../utils/pagos2027';
 
 // Ficha para dar de alta o editar un servicio (o adquisición) de 2027 sin
 // tocar la tabla: cada dato en su campo, con el tipo que le toca (fecha,
@@ -32,8 +37,25 @@ interface Props {
   folioSiguiente?: string;
   renderEstatus: (valor: string, onChange: (v: string) => void) => React.ReactNode;
   onCerrar: () => void;
+  /** Contratos adicionales del servicio (el 2, el 3…). */
+  contratosExtra?: ContratoExtra[];
+  /** null: cargando; false: falta la tabla (migración 20261209000000). */
+  contratosDisponibles?: boolean | null;
+  /** Lo pagado a un contrato adicional en Pagos 2027 (0 si nada). */
+  pagadoContrato?: (id: string) => number;
+  /** Con pagos registrados, sólo un administrador puede quitar un contrato. */
+  puedeQuitarContrato?: (id: string) => boolean;
   /** Guarda. Devuelve el mensaje de error, o null si salió bien. */
-  onGuardar: (datos: Record<string, any>) => Promise<string | null>;
+  onGuardar: (datos: Record<string, any>, contratos: CambiosContratos | null) => Promise<string | null>;
+}
+
+/** De dónde lee y a dónde escribe un campo: el servicio o un contrato adicional. */
+interface Origen {
+  valores: ValoresFicha;
+  poner: (col: string, v: string | boolean) => void;
+  error: (col: string) => string | undefined;
+  id: (col: string) => string;
+  row: Record<string, any>;
 }
 
 const SECCIONES: { id: SeccionFicha; titulo: string; icono: React.ElementType; ayuda?: string }[] = [
@@ -62,7 +84,8 @@ const moneda = (t: string) => {
 
 const FormularioServicio2027: React.FC<Props> = ({
   modo, row = {}, anio, columnas, tipoInicial, responsableInicial, responsables, responsableFijo,
-  sugerencias, folioSiguiente, renderEstatus, onCerrar, onGuardar,
+  sugerencias, folioSiguiente, renderEstatus, contratosExtra = [], contratosDisponibles = null, pagadoContrato, puedeQuitarContrato,
+  onCerrar, onGuardar,
 }) => {
   const campos = useMemo(() => camposDisponibles(columnas), [columnas]);
   const faltantes = useMemo(() => columnasFaltantes(columnas), [columnas]);
@@ -81,8 +104,22 @@ const FormularioServicio2027: React.FC<Props> = ({
   const [guardando, setGuardando] = useState(false);
   const [verCronograma, setVerCronograma] = useState(false);
   const cuerpoRef = useRef<HTMLDivElement | null>(null);
+  const [extrasInicial, setExtrasInicial] = useState<BorradorContrato[]>(() => contratosExtra.map(borradorDe));
+  const [extras, setExtras] = useState<BorradorContrato[]>(extrasInicial);
+  // Si la ficha se abrió antes de que terminaran de cargar los contratos.
+  useEffect(() => {
+    if (!contratosDisponibles || extrasInicial.length || extras.length || !contratosExtra.length) return;
+    const b = contratosExtra.map(borradorDe);
+    setExtrasInicial(b);
+    setExtras(b);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contratosDisponibles]);
+  const cambiosExtras = useMemo(() => cambiosContratos(extrasInicial, extras), [extrasInicial, extras]);
 
-  const sucio = useMemo(() => Object.keys(cambiosFicha(campos, inicial, valores, columnas)).length > 0, [campos, inicial, valores, columnas]);
+  const sucio = useMemo(
+    () => Object.keys(cambiosFicha(campos, inicial, valores, columnas)).length > 0 || !sinCambiosContratos(cambiosExtras),
+    [campos, inicial, valores, columnas, cambiosExtras],
+  );
 
   const cerrar = () => {
     if (sucio && !guardando && !window.confirm('Tienes cambios sin guardar. ¿Salir de todos modos?')) return;
@@ -100,7 +137,35 @@ const FormularioServicio2027: React.FC<Props> = ({
 
   const poner = (col: string, v: string | boolean) => {
     setValores((p) => ({ ...p, [col]: v }));
-    if (errores[col]) setErrores((p) => { const { [col]: _, ...resto } = p; return resto; });
+    quitarError(col);
+  };
+  const quitarError = (clave: string) => {
+    if (errores[clave]) setErrores((p) => { const { [clave]: _, ...resto } = p; return resto; });
+    setErrorGeneral(null);
+  };
+
+  // ── Contratos adicionales ──
+  const agregarContrato = () => {
+    const b = borradorNuevo(extras, crypto.randomUUID());
+    setExtras((p) => [...p, b]);
+    setErrorGeneral(null);
+    requestAnimationFrame(() => {
+      const caja = document.getElementById(`f27-contrato-${b.id}`);
+      caja?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      caja?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true });
+    });
+  };
+  const quitarContrato = (b: BorradorContrato, i: number) => {
+    const escrito = Object.values(b.valores).some((v) => v === true || (typeof v === 'string' && v.trim()));
+    const pagado = pagadoContrato?.(b.id) ?? 0;
+    if (escrito || !b.nuevo) {
+      const numero = String(b.valores.no_contrato ?? '').trim();
+      const aviso = `¿Quitar el ${tituloContrato(i)}${numero ? ` (${numero})` : ''}?`
+        + (b.nuevo ? '' : ` Se borra al pulsar "Guardar cambios"${pagado > 0 ? `, junto con sus pagos registrados (${formatoMoneda(pagado)})` : ', junto con su calendario de pagos'}.`);
+      if (!window.confirm(aviso)) return;
+    }
+    setExtras((p) => p.filter((x) => x.id !== b.id));
+    setErrores((p) => Object.fromEntries(Object.entries(p).filter(([k]) => !k.startsWith(`${b.id}|`))));
     setErrorGeneral(null);
   };
 
@@ -111,7 +176,7 @@ const FormularioServicio2027: React.FC<Props> = ({
 
   const guardar = async (e: React.FormEvent) => {
     e.preventDefault();
-    const errs = validarFicha(campos, valores);
+    const errs = { ...validarFicha(campos, valores), ...validarContratos(extras, valores['No. de contrato']) };
     setErrores(errs);
     if (Object.keys(errs).length) {
       if (fechasCronograma.some((c) => errs[c.col])) setVerCronograma(true);
@@ -120,23 +185,37 @@ const FormularioServicio2027: React.FC<Props> = ({
       return;
     }
     const datos = modo === 'nuevo' ? registroNuevo(campos, valores, columnas) : cambiosFicha(campos, inicial, valores, columnas);
-    if (modo === 'editar' && !Object.keys(datos).length) { onCerrar(); return; }
+    const contratos = sinCambiosContratos(cambiosExtras) ? null : cambiosExtras;
+    if (modo === 'editar' && !Object.keys(datos).length && !contratos) { onCerrar(); return; }
     setGuardando(true);
     setErrorGeneral(null);
-    const err = await onGuardar(datos);
+    const err = await onGuardar(datos, contratos);
     setGuardando(false);
     if (err) { setErrorGeneral(err); return; }
     onCerrar();
   };
 
-  const ids = (c: CampoFicha) => `f27-${c.col.replace(/[^a-z0-9]+/gi, '-')}`;
+  const idCampo = (col: string) => `f27-${col.replace(/[^a-z0-9]+/gi, '-')}`;
+  const delServicio: Origen = { valores, poner, error: (col) => errores[col], id: idCampo, row };
+  const delContrato = (b: BorradorContrato): Origen => ({
+    valores: b.valores,
+    poner: (col, v) => {
+      setExtras((p) => p.map((x) => (x.id === b.id ? { ...x, valores: { ...x.valores, [col]: v } } : x)));
+      quitarError(`${b.id}|${col}`);
+    },
+    error: (col) => errores[`${b.id}|${col}`],
+    id: (col) => idCampo(`${b.id}-${col}`),
+    row: {},
+  });
 
-  const control = (c: CampoFicha) => {
-    const v = valores[c.col];
+  const control = (c: CampoFicha, o: Origen) => {
+    const { poner } = o;
+    const id = o.id(c.col);
+    const v = o.valores[c.col];
     const texto = typeof v === 'string' ? v : '';
-    const err = errores[c.col];
+    const err = o.error(c.col);
     const borde = err ? 'border-red-300' : 'border-slate-200';
-    const comunes = { id: ids(c), 'aria-invalid': err ? true : undefined } as const;
+    const comunes = { id, 'aria-invalid': err ? true : undefined } as const;
     switch (c.tipo) {
       case 'tipoContratacion':
         return (
@@ -194,7 +273,7 @@ const FormularioServicio2027: React.FC<Props> = ({
         );
       case 'fecha':
       case 'fechaTexto': {
-        const viejo = textoNoFecha(c, row);
+        const viejo = textoNoFecha(c, o.row);
         return (
           <>
             <input {...comunes} type="date" value={texto} onChange={(e) => poner(c.col, e.target.value)} className={`${campoCls} ${borde}`} />
@@ -204,7 +283,7 @@ const FormularioServicio2027: React.FC<Props> = ({
       }
       case 'folio':
         return (
-          <div id={ids(c)} className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-sm">
+          <div id={id} className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-sm">
             {texto
               ? <span className="font-mono font-bold text-[#0F4C3A]">{texto}</span>
               : <span className="text-slate-500">Se asigna solo al guardar{modo === 'nuevo' && folioSiguiente ? <> (será <b className="font-mono text-slate-700">{folioSiguiente}</b>)</> : ''}</span>}
@@ -213,31 +292,94 @@ const FormularioServicio2027: React.FC<Props> = ({
       case 'notas':
         return <textarea {...comunes} rows={3} value={texto} onChange={(e) => poner(c.col, e.target.value)} className={`${campoCls} ${borde} resize-y`} placeholder="Algo que convenga saber de este servicio." />;
       default: {
-        const lista = c.sugerencias ?? sugerencias[c.col];
+        const lista = c.sugerencias ?? sugerencias[c.col === 'proveedor' ? 'Proveedor' : c.col];
         return (
           <>
             <input
               {...comunes}
               value={texto}
-              list={lista?.length ? `${ids(c)}-lista` : undefined}
+              list={lista?.length ? `${id}-lista` : undefined}
               inputMode={c.tipo === 'cucop' ? 'numeric' : undefined}
               autoFocus={c.col === 'Nombre del Servicio.' && modo === 'nuevo'}
               onChange={(e) => poner(c.col, e.target.value)}
               placeholder={c.placeholder}
               className={`${campoCls} ${borde} ${c.tipo === 'alfanumerico' || c.tipo === 'cucop' ? 'font-mono' : ''}`}
             />
-            {!!lista?.length && <datalist id={`${ids(c)}-lista`}>{lista.map((o) => <option key={o} value={o} />)}</datalist>}
+            {!!lista?.length && <datalist id={`${id}-lista`}>{lista.map((o) => <option key={o} value={o} />)}</datalist>}
           </>
         );
       }
     }
   };
 
-  const fila = (c: CampoFicha) => (
+  const filaDe = (c: CampoFicha, o: Origen) => (
     <div key={c.col} className={c.ancho === 'completo' ? 'sm:col-span-2' : undefined}>
-      {c.tipo !== 'tipoContratacion' && <label htmlFor={ids(c)} className={etiquetaCls}>{c.etiqueta}</label>}
-      {control(c)}
-      {errores[c.col] && <p className="text-[11px] font-medium text-red-600 mt-1">{errores[c.col]}</p>}
+      {c.tipo !== 'tipoContratacion' && <label htmlFor={o.id(c.col)} className={etiquetaCls}>{c.etiqueta}</label>}
+      {control(c, o)}
+      {o.error(c.col) && <p className="text-[11px] font-medium text-red-600 mt-1">{o.error(c.col)}</p>}
+    </div>
+  );
+  const fila = (c: CampoFicha) => filaDe(c, delServicio);
+
+  const casillasDe = (casillas: CampoFicha[], o: Origen) => (
+    <fieldset className="sm:col-span-2">
+      <legend className={etiquetaCls}>Requisitos para liberar pago</legend>
+      <div className="flex flex-wrap gap-2">
+        {casillas.map((c) => (
+          <label key={c.col} className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-sm font-semibold cursor-pointer transition-colors ${o.valores[c.col] ? 'bg-emerald-50 border-emerald-300 text-emerald-800' : 'bg-white border-slate-200 text-slate-600'}`}>
+            <input type="checkbox" checked={o.valores[c.col] === true} onChange={(e) => o.poner(c.col, e.target.checked)} className="accent-[#0F4C3A] h-4 w-4" />
+            {c.etiqueta}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+
+  /** Los contratos 2, 3… y el botón para agregar otro, debajo del principal. */
+  const contratosAdicionales = () => (
+    <div className="mt-4 space-y-3">
+      {extras.map((b, i) => {
+        const o = delContrato(b);
+        const pagado = pagadoContrato?.(b.id) ?? 0;
+        const quitable = b.nuevo || (puedeQuitarContrato?.(b.id) ?? true);
+        return (
+          <div key={b.id} id={`f27-contrato-${b.id}`} role="group" aria-label={tituloContrato(i)} className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-slate-800">
+                {tituloContrato(i)}
+                {b.nuevo && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-800">Nuevo</span>}
+                {pagado > 0 && <span className="text-[11px] font-semibold text-slate-500">Pagado: {formatoMoneda(pagado)}</span>}
+              </p>
+              {quitable ? (
+                <button type="button" onClick={() => quitarContrato(b, i)} className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-500 hover:bg-red-50 hover:text-red-600">
+                  <Trash2 className="h-3.5 w-3.5" /> Quitar
+                </button>
+              ) : (
+                <span className="text-[11px] text-slate-400">Ya tiene pagos: sólo un administrador lo puede quitar.</span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {CAMPOS_CONTRATO_EXTRA.filter((c) => c.tipo !== 'casilla').map((c) => filaDe(c, o))}
+              {casillasDe(CAMPOS_CONTRATO_EXTRA.filter((c) => c.tipo === 'casilla'), o)}
+            </div>
+          </div>
+        );
+      })}
+      {contratosDisponibles === false ? (
+        <p className="flex items-start gap-1.5 text-[11px] text-slate-400">
+          <Info className="h-3.5 w-3.5 flex-shrink-0 mt-px" />
+          Para registrar más de un contrato falta activarlo en la base de datos (migración 20261209000000).
+        </p>
+      ) : (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <button type="button" onClick={agregarContrato} disabled={!contratosDisponibles} className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40">
+            <Plus className="h-3.5 w-3.5" /> Agregar otro contrato
+          </button>
+          <span className="text-[11px] text-slate-400">
+            {extras.length ? 'Sus montos y pagos se registran en Pagos 2027.' : 'Sólo si tuvo más de un contrato en el año.'}
+          </span>
+        </div>
+      )}
     </div>
   );
 
@@ -327,24 +469,13 @@ const FormularioServicio2027: React.FC<Props> = ({
               <section key={s.id}>
                 <h4 className="flex items-center gap-2 text-sm font-bold text-slate-800 mb-3">
                   <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-50 text-[#0F4C3A]"><Icono className="h-4 w-4" /></span>
-                  {s.titulo}
+                  {s.id === 'contrato' && extras.length > 0 ? 'Contrato 1' : s.titulo}
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {resto.map(fila)}
-                  {casillas.length > 0 && (
-                    <fieldset className="sm:col-span-2">
-                      <legend className={etiquetaCls}>Requisitos para liberar pago</legend>
-                      <div className="flex flex-wrap gap-2">
-                        {casillas.map((c) => (
-                          <label key={c.col} className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-sm font-semibold cursor-pointer transition-colors ${valores[c.col] ? 'bg-emerald-50 border-emerald-300 text-emerald-800' : 'bg-white border-slate-200 text-slate-600'}`}>
-                            <input type="checkbox" checked={valores[c.col] === true} onChange={(e) => poner(c.col, e.target.checked)} className="accent-[#0F4C3A] h-4 w-4" />
-                            {c.etiqueta}
-                          </label>
-                        ))}
-                      </div>
-                    </fieldset>
-                  )}
+                  {casillas.length > 0 && casillasDe(casillas, delServicio)}
                 </div>
+                {s.id === 'contrato' && contratosAdicionales()}
               </section>
             );
           })}

@@ -51,6 +51,18 @@ export interface DatosServicio {
   vigenciaInicio?: string;
   vigenciaTermino?: string;
 
+  /** 2027: los demás contratos del servicio, si tuvo más de uno en el año. */
+  contratosExtra?: {
+    titulo: string;
+    noContrato?: string;
+    proveedor?: string;
+    vigenciaInicio?: string;
+    vigenciaTermino?: string;
+    monto?: number;
+    pagado: number;
+    garantiasFaltantes: number;
+  }[];
+
   // Dinero
   montoMaximo?: number;
   montoEjercido?: number;
@@ -657,6 +669,28 @@ const FichaServicio: React.FC<{ s: DatosServicio; onVerGantt: (row: Record<strin
           {s.responsable && <Campo icono={User} etiqueta="Responsable en GPyC" valor={s.responsable} />}
           {s.claveCucop && <Campo icono={Hash} etiqueta="Clave CUCOP" valor={s.claveCucop} mono />}
         </div>
+        {(s.contratosExtra ?? []).length > 0 && (
+          <div className="mt-4 space-y-2">
+            <p className="text-xs font-bold text-slate-700">
+              Este servicio tiene {s.contratosExtra!.length + 1} contratos. Además del de arriba (Contrato 1):
+            </p>
+            {s.contratosExtra!.map((c) => (
+              <div key={c.titulo} className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-600">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="text-sm font-bold text-slate-800">{c.titulo}</span>
+                  {c.noContrato && <><span className="font-mono text-[12px] font-semibold text-slate-700">{contratoCortable(c.noContrato)}</span><BotonCopiar texto={c.noContrato} /></>}
+                </div>
+                <p className="mt-0.5 font-semibold text-slate-700">{c.proveedor ?? 'Sin proveedor capturado'}</p>
+                <p className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5">
+                  <span>Vigencia: <b className="text-slate-700">{fmtFecha(parseFechaFlexible(c.vigenciaInicio))} – {fmtFecha(parseFechaFlexible(c.vigenciaTermino))}</b></span>
+                  <span>Monto: <b className="text-slate-700 tabular-nums">{c.monto !== undefined ? formatCurrency(c.monto) : 'sin capturar'}</b></span>
+                  <span>Pagado: <b className="text-slate-700 tabular-nums">{formatCurrency(c.pagado)}</b></span>
+                  <span>{c.garantiasFaltantes ? `Falta${c.garantiasFaltantes !== 1 ? 'n' : ''} ${c.garantiasFaltantes} requisito${c.garantiasFaltantes !== 1 ? 's' : ''} para liberar pago` : 'Requisitos para pago completos'}</span>
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
       </Seccion>
 
       {/* ── Garantías: lo que bloquea el pago ── */}

@@ -2,15 +2,20 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Wallet, Search, Package, Wrench, LayoutGrid, FileText, X, Loader2, CheckCircle2, AlertTriangle, Info,
   ChevronLeft, ChevronRight, Wand2, Lock, Receipt, CalendarRange, HelpCircle, Calculator, Lightbulb,
-  MousePointerClick, ListChecks, Save,
+  MousePointerClick, ListChecks, Save, Plus, Trash2, Files,
 } from 'lucide-react';
 import { parseFechaFlexible } from '../utils/fichaServicio';
-import { tipoContratacionDe, numeroFolio, type TipoContratacion } from '../utils/servicio2027';
+import { tipoContratacionDe, numeroFolio, type TipoContratacion, type ValoresFicha } from '../utils/servicio2027';
 import {
   MESES, MESES_CORTOS, PARTIDAS, CAMPOS_MES, COLUMNA_MAXIMO, aNumero, centavos, mesesDe, pagadoMes, remanenteMes,
   resumenPagos, montoContrato, mesesVigencia, repartir, revisarPagos, mesesCambiados, formatoMoneda, formatoPct,
   type PagoMes, type ContratoPagos, type TipoContrato, type CampoMes,
 } from '../utils/pagos2027';
+import {
+  CAMPOS_CONTRATO_EXTRA, borradorDe, borradorNuevo, cambiosPagosExtra, sinCambiosContratos, validarContratos, contratosExtraDe,
+  mesesDeExtra, sumarContratos, resumenServicio, tituloContrato,
+  type BorradorPagos, type CambiosContratos, type ContratoExtra, type PagoMesExtra,
+} from '../utils/contratosExtra';
 
 // Pagos 2027: una ficha de pagos por contrato en lugar de la hoja de 80
 // columnas. Lo del contrato (número interno, nombre, proveedor, montos,
@@ -22,6 +27,8 @@ export interface GuardadoPagos {
   /** "Monto Máximo 2027" del servicio (undefined: no cambió). */
   maximo?: number | null;
   meses: PagoMes[];
+  /** Contratos adicionales del servicio (undefined: no cambiaron). */
+  extras?: CambiosContratos;
 }
 
 interface Props {
@@ -30,6 +37,14 @@ interface Props {
   mensual: PagoMes[];
   /** null mientras carga; false si faltan las tablas (migración). */
   disponible: boolean | null;
+  /** Contratos adicionales de 2027 (el 2, el 3… de cada servicio) y sus pagos. */
+  extras: ContratoExtra[];
+  mensualExtra: PagoMesExtra[];
+  /** null mientras carga; false si faltan sus tablas (migración 20261209000000). */
+  extrasDisponible: boolean | null;
+  /** Con pagos registrados, sólo un administrador puede quitar un contrato. */
+  puedeQuitarContrato: (id: string) => boolean;
+  sugerenciasProveedor: string[];
   puedeEditar: (row: Record<string, any>) => boolean;
   colorDeEstatus: (estatus: string) => string;
   onGuardar: (row: Record<string, any>, datos: GuardadoPagos) => Promise<string | null>;
@@ -76,51 +91,132 @@ const BARRA_MES: Record<ReturnType<typeof estadoMes>, string> = {
 
 type MesTexto = Record<CampoMes, string>;
 const aTexto = (n: number) => (n ? String(n) : '');
+const PRINCIPAL = 'principal';
+
+/** Un contrato mientras se edita: el del servicio o uno adicional. */
+interface Edicion {
+  /** 'principal' o el id del contrato adicional. */
+  id: string;
+  nuevo: boolean;
+  orden: number;
+  tipo: TipoContrato | null;
+  maximo: string;
+  minimo: string;
+  adjudicado: string;
+  paaas: string;
+  factor: string;
+  observaciones: string;
+  mesesTxt: MesTexto[];
+  /** Proveedor, número y vigencia (sólo los adicionales: el principal los hereda). */
+  valores: ValoresFicha;
+  /** Mes que se está viendo. */
+  mes: number;
+}
+
+const mesDeEntrada = (vigencia: number[]) => {
+  const hoy = new Date();
+  return hoy.getFullYear() === 2027 ? hoy.getMonth() + 1 : vigencia[0] ?? 1;
+};
+
+const edicionDe = (
+  base: Pick<Edicion, 'id' | 'nuevo' | 'orden' | 'valores'>,
+  c: Pick<ContratoPagos, 'tipo_contrato' | 'monto_paaas' | 'monto_adjudicado' | 'monto_minimo' | 'factor' | 'observaciones'> | null,
+  maximo: number | null,
+  meses: PagoMes[],
+  vigencia: number[],
+): Edicion => ({
+  ...base,
+  tipo: c?.tipo_contrato ?? null,
+  maximo: aTexto(maximo ?? 0),
+  minimo: aTexto(c?.monto_minimo ?? 0),
+  adjudicado: aTexto(c?.monto_adjudicado ?? 0),
+  paaas: aTexto(c?.monto_paaas ?? 0),
+  factor: c?.factor ?? '',
+  observaciones: c?.observaciones ?? '',
+  mesesTxt: meses.map((m) => Object.fromEntries(CAMPOS_MES.map((k) => [k, aTexto(m[k])])) as MesTexto),
+  mes: mesDeEntrada(vigencia),
+});
+
+/** Todo lo que se calcula de un contrato en edición. */
+const calcular = (e: Edicion, row: Record<string, any>) => {
+  const [ini, fin] = e.id === PRINCIPAL
+    ? [row['Vigencia de inicio'], row['Vigencia de Término']]
+    : [e.valores.vigencia_inicio, e.valores.vigencia_termino];
+  const vigencia = mesesVigencia(parseFechaFlexible(ini), parseFechaFlexible(fin));
+  const meses: PagoMes[] = e.mesesTxt.map((t, i) => ({
+    servicio_id: idDe(row), mes: i + 1,
+    ...Object.fromEntries(CAMPOS_MES.map((c) => [c, aNumero(t[c]) ?? 0])),
+  }) as PagoMes);
+  const maximo = aNumero(e.maximo);
+  const montos = {
+    tipo_contrato: e.tipo, monto_paaas: aNumero(e.paaas), monto_adjudicado: aNumero(e.adjudicado), monto_minimo: aNumero(e.minimo),
+    factor: e.factor.trim() || null, observaciones: e.observaciones.trim() || null,
+  };
+  const monto = montoContrato(maximo, montos);
+  return {
+    vigencia, meses, maximo, montos, monto,
+    r: resumenPagos(meses, monto),
+    avisos: revisarPagos(meses, monto, vigencia, { tipo_contrato: e.tipo, monto_minimo: montos.monto_minimo, maximo }),
+  };
+};
+
+const borradorPagos = (e: Edicion, row: Record<string, any>): BorradorPagos => {
+  const { montos, maximo, meses } = calcular(e, row);
+  return { id: e.id, nuevo: e.nuevo, orden: e.orden, valores: e.valores, montos: { ...montos, monto_maximo: maximo }, meses };
+};
 
 const FichaPagos: React.FC<{
   row: Record<string, any>;
   contrato: ContratoPagos | null;
   meses: PagoMes[];
+  extras: ContratoExtra[];
+  mensualExtra: PagoMesExtra[];
+  extrasDisponible: boolean | null;
+  puedeQuitarContrato: (id: string) => boolean;
+  sugerenciasProveedor: string[];
   editable: boolean;
   onCerrar: () => void;
   onGuardar: Props['onGuardar'];
-}> = ({ row, contrato, meses: mesesIniciales, editable, onCerrar, onGuardar }) => {
-  const id = idDe(row);
+}> = ({ row, contrato, meses: mesesIniciales, extras, mensualExtra, extrasDisponible, puedeQuitarContrato, sugerenciasProveedor, editable, onCerrar, onGuardar }) => {
   const maximoInicial = aNumero(row[COLUMNA_MAXIMO]);
-  const [tipo, setTipo] = useState<TipoContrato | null>(contrato?.tipo_contrato ?? null);
-  const [maximo, setMaximo] = useState(aTexto(maximoInicial ?? 0));
-  const [minimo, setMinimo] = useState(aTexto(contrato?.monto_minimo ?? 0));
-  const [adjudicado, setAdjudicado] = useState(aTexto(contrato?.monto_adjudicado ?? 0));
-  const [paaas, setPaaas] = useState(aTexto(contrato?.monto_paaas ?? 0));
-  const [factor, setFactor] = useState(contrato?.factor ?? '');
-  const [observaciones, setObservaciones] = useState(contrato?.observaciones ?? '');
-  const [mesesTxt, setMesesTxt] = useState<MesTexto[]>(() =>
-    mesesIniciales.map((m) => Object.fromEntries(CAMPOS_MES.map((c) => [c, aTexto(m[c])])) as MesTexto));
-  const vigencia = useMemo(
-    () => mesesVigencia(parseFechaFlexible(row['Vigencia de inicio']), parseFechaFlexible(row['Vigencia de Término'])),
-    [row],
-  );
-  const hoy = new Date();
-  const mesInicial = hoy.getFullYear() === 2027 ? hoy.getMonth() + 1 : vigencia[0] ?? 1;
-  const [mes, setMes] = useState(mesInicial);
+  const [iniciales] = useState<Edicion[]>(() => [
+    edicionDe({ id: PRINCIPAL, nuevo: false, orden: 0, valores: {} }, contrato, maximoInicial, mesesIniciales,
+      mesesVigencia(parseFechaFlexible(row['Vigencia de inicio']), parseFechaFlexible(row['Vigencia de Término']))),
+    ...extras.map((c) => edicionDe(borradorDe(c), c, c.monto_maximo, mesesDeExtra(c, mensualExtra),
+      mesesVigencia(parseFechaFlexible(c.vigencia_inicio), parseFechaFlexible(c.vigencia_termino)))),
+  ]);
+  // El primero es siempre el contrato del servicio; los demás, los adicionales.
+  const [contratos, setContratos] = useState<Edicion[]>(iniciales);
+  const [activo, setActivo] = useState<string>(PRINCIPAL);
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [erroresCampo, setErroresCampo] = useState<Record<string, string>>({});
 
-  const meses: PagoMes[] = mesesTxt.map((t, i) => ({
-    servicio_id: id, mes: i + 1,
-    ...Object.fromEntries(CAMPOS_MES.map((c) => [c, aNumero(t[c]) ?? 0])),
-  }) as PagoMes);
-  const numMax = aNumero(maximo);
-  const numAdj = aNumero(adjudicado);
-  const numMin = aNumero(minimo);
-  const monto = montoContrato(numMax, { tipo_contrato: tipo, monto_adjudicado: numAdj });
-  const r = resumenPagos(meses, monto);
-  const avisos = revisarPagos(meses, monto, vigencia, { tipo_contrato: tipo, monto_minimo: numMin, maximo: numMax });
-  const errores = avisos.filter((a) => a.nivel === 'error');
+  const calculos = contratos.map((e) => calcular(e, row));
+  const indice = Math.max(0, contratos.findIndex((e) => e.id === activo));
+  const ed = contratos[indice];
+  const esPrincipal = ed.id === PRINCIPAL;
+  const varios = contratos.length > 1;
+  const tituloDe = (i: number) => (i === 0 ? 'Contrato 1' : tituloContrato(i - 1));
+  const { vigencia, meses, monto, r } = calculos[indice];
+  const { tipo, mes } = ed;
   const m = meses[mes - 1];
+  const total = resumenServicio(calculos.map((c) => ({ meses: c.meses, monto: c.monto })));
 
+  const avisos = calculos.flatMap((c, i) => c.avisos.map((a) => ({ ...a, contrato: contratos[i].id, texto: varios ? `${tituloDe(i)} · ${a.texto}` : a.texto })));
+  const errores = avisos.filter((a) => a.nivel === 'error');
+
+  const cambiar = (parcial: Partial<Edicion>) => {
+    setContratos((p) => p.map((e) => (e.id === ed.id ? { ...e, ...parcial } : e)));
+  };
+  const setMes = (x: number) => cambiar({ mes: Math.min(12, Math.max(1, x)) });
   const poner = (campo: CampoMes, v: string) => {
-    setMesesTxt((p) => p.map((x, i) => (i === mes - 1 ? { ...x, [campo]: v } : x)));
+    cambiar({ mesesTxt: ed.mesesTxt.map((x, i) => (i === mes - 1 ? { ...x, [campo]: v } : x)) });
+    setError(null);
+  };
+  const ponerDato = (col: string, v: string) => {
+    cambiar({ valores: { ...ed.valores, [col]: v } });
+    setErroresCampo((p) => { const { [`${ed.id}|${col}`]: _, ...resto } = p; return resto; });
     setError(null);
   };
 
@@ -129,18 +225,39 @@ const FichaPagos: React.FC<{
     const ya = meses.some((x) => x.programado);
     if (ya && !window.confirm('Ya hay meses programados. ¿Reemplazar el calendario con el monto repartido en partes iguales?')) return;
     const rep = repartir(monto, vigencia);
-    setMesesTxt((p) => p.map((x, i) => ({ ...x, programado: aTexto(rep[i + 1] ?? 0) })));
+    cambiar({ mesesTxt: ed.mesesTxt.map((x, i) => ({ ...x, programado: aTexto(rep[i + 1] ?? 0) })) });
   };
 
-  const contratoNuevo: Partial<ContratoPagos> = {
-    tipo_contrato: tipo, monto_paaas: aNumero(paaas), monto_adjudicado: numAdj, monto_minimo: numMin,
-    factor: factor.trim() || null, observaciones: observaciones.trim() || null,
+  const agregarContrato = () => {
+    const b = borradorNuevo(contratos, crypto.randomUUID());
+    setContratos((p) => [...p, edicionDe(b, null, null, mesesDe(0, []), [])]);
+    setActivo(b.id);
+    setError(null);
+    requestAnimationFrame(() => document.getElementById('p27-x-proveedor')?.focus());
   };
+  const quitarContrato = () => {
+    const numero = String(ed.valores.no_contrato ?? '').trim();
+    const aviso = `¿Quitar el ${tituloDe(indice)}${numero ? ` (${numero})` : ''}?`
+      + (ed.nuevo ? ' Se pierde lo que capturaste de él.' : ` Se borra al pulsar "Guardar pagos", junto con su calendario${r.pagado ? ` y sus pagos (${formatoMoneda(r.pagado)})` : ''}.`);
+    if (!window.confirm(aviso)) return;
+    setContratos((p) => p.filter((e) => e.id !== ed.id));
+    setActivo(PRINCIPAL);
+    setError(null);
+  };
+
+  // ── Qué cambió ──
+  const principal = calculos[0];
+  const contratoNuevo: Partial<ContratoPagos> = principal.montos;
   const contratoCambio = (Object.keys(contratoNuevo) as (keyof ContratoPagos)[])
     .some((k) => (contratoNuevo[k] ?? null) !== ((contrato?.[k] as unknown) ?? null));
-  const maximoCambio = numMax !== maximoInicial;
-  const mesesCambio = mesesCambiados(mesesIniciales, meses);
-  const sucio = contratoCambio || maximoCambio || mesesCambio.length > 0;
+  const maximoCambio = principal.maximo !== maximoInicial;
+  const mesesCambio = mesesCambiados(mesesIniciales, principal.meses);
+  const extrasCambio = cambiosPagosExtra(
+    iniciales.slice(1).map((e) => borradorPagos(e, row)),
+    contratos.slice(1).map((e) => borradorPagos(e, row)),
+  );
+  const hayExtras = !sinCambiosContratos(extrasCambio);
+  const sucio = contratoCambio || maximoCambio || mesesCambio.length > 0 || hayExtras;
 
   const cerrar = () => {
     if (sucio && !guardando && !window.confirm('Tienes cambios sin guardar. ¿Salir de todos modos?')) return;
@@ -154,26 +271,42 @@ const FichaPagos: React.FC<{
 
   const guardar = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (errores.length) { setError(errores[0].texto); if (errores[0].mes) setMes(errores[0].mes); return; }
+    if (errores.length) {
+      const x = errores[0];
+      setError(x.texto);
+      setActivo(x.contrato);
+      if (x.mes) setContratos((p) => p.map((c) => (c.id === x.contrato ? { ...c, mes: x.mes! } : c)));
+      return;
+    }
+    const campos = validarContratos(contratos.slice(1), row['No. de contrato']);
+    setErroresCampo(campos);
+    const [primero] = Object.keys(campos);
+    if (primero) {
+      const id = primero.split('|')[0];
+      setActivo(id);
+      setError(`${tituloDe(contratos.findIndex((c) => c.id === id))} · ${campos[primero]}`);
+      return;
+    }
     if (!sucio) { onCerrar(); return; }
     setGuardando(true);
     setError(null);
     const err = await onGuardar(row, {
       contrato: contratoCambio ? contratoNuevo : undefined,
-      maximo: maximoCambio ? numMax : undefined,
+      maximo: maximoCambio ? principal.maximo : undefined,
       meses: mesesCambio,
+      extras: hayExtras ? extrasCambio : undefined,
     });
     setGuardando(false);
     if (err) { setError(err); return; }
     onCerrar();
   };
 
-  const dinero = (label: string, valor: string, set: (v: string) => void, idc: string, ayuda?: string) => (
+  const dinero = (label: string, campo: 'maximo' | 'minimo' | 'adjudicado' | 'paaas', idc: string, ayuda?: string) => (
     <div>
       <label htmlFor={idc} className={etiquetaCls}>{label}</label>
       <div className="relative">
         <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-400 pointer-events-none">$</span>
-        <input id={idc} inputMode="decimal" disabled={!editable} value={valor} onChange={(e) => { set(e.target.value); setError(null); }} placeholder="0.00" className={`${campoCls} pl-7 disabled:bg-slate-50`} />
+        <input id={idc} inputMode="decimal" disabled={!editable} value={ed[campo]} onChange={(e) => { cambiar({ [campo]: e.target.value }); setError(null); }} placeholder="0.00" className={`${campoCls} pl-7 disabled:bg-slate-50`} />
       </div>
       {ayuda && <p className="text-[11px] text-slate-400 mt-1">{ayuda}</p>}
     </div>
@@ -198,8 +331,70 @@ const FichaPagos: React.FC<{
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-6 py-5 space-y-6">
+          {/* Con más de un contrato: cuál se está viendo */}
+          {varios && (
+            <div className="flex flex-wrap items-stretch gap-2">
+              <div role="tablist" aria-label="Contratos del servicio" className="flex flex-wrap gap-2">
+                {contratos.map((e, i) => {
+                  const es = e.id === ed.id;
+                  const c = calculos[i];
+                  const numero = i === 0 ? texto(row, 'No. de contrato') : String(e.valores.no_contrato ?? '').trim();
+                  return (
+                    <button key={e.id} type="button" role="tab" aria-selected={es} onClick={() => setActivo(e.id)}
+                      className={`max-w-[15rem] rounded-xl border px-3.5 py-2 text-left transition-colors ${es ? 'border-[#0F4C3A] bg-emerald-50 ring-2 ring-[#0F4C3A]/15' : 'border-slate-200 bg-white hover:bg-slate-50'}`}>
+                      <span className={`block text-sm font-bold ${es ? 'text-[#0F4C3A]' : 'text-slate-700'}`}>{tituloDe(i)}</span>
+                      <span className="block truncate font-mono text-[10px] text-slate-500">{numero || 'Sin número'}</span>
+                      <span className="block text-[11px] text-slate-500 tabular-nums">{formatoMoneda(c.r.pagado)} de {formatoMoneda(c.monto)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {editable && extrasDisponible && (
+                <button type="button" onClick={agregarContrato} className="inline-flex items-center gap-1.5 rounded-xl border border-dashed border-slate-300 px-3.5 py-2 text-xs font-bold text-slate-500 hover:border-emerald-400 hover:text-emerald-800">
+                  <Plus className="h-3.5 w-3.5" /> Agregar otro contrato
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Contrato adicional: sus datos se capturan aquí o en Mis servicios */}
+          {!esPrincipal && (
+            <section className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  <Files className="h-3.5 w-3.5" /> Datos del {tituloDe(indice)}
+                </p>
+                {editable && (ed.nuevo || puedeQuitarContrato(ed.id) ? (
+                  <button type="button" onClick={quitarContrato} className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-500 hover:bg-red-50 hover:text-red-600">
+                    <Trash2 className="h-3.5 w-3.5" /> Quitar contrato
+                  </button>
+                ) : (
+                  <span className="text-[11px] text-slate-400">Ya tiene pagos: sólo un administrador lo puede quitar.</span>
+                ))}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {CAMPOS_CONTRATO_EXTRA.filter((c) => c.tipo !== 'casilla').map((c) => {
+                  const idc = `p27-x-${c.col}`;
+                  const err = erroresCampo[`${ed.id}|${c.col}`];
+                  return (
+                    <div key={c.col} className={c.ancho === 'completo' ? 'sm:col-span-2' : undefined}>
+                      <label htmlFor={idc} className={etiquetaCls}>{c.etiqueta}</label>
+                      <input id={idc} type={c.tipo === 'fecha' ? 'date' : 'text'} disabled={!editable} aria-invalid={err ? true : undefined}
+                        list={c.col === 'proveedor' && sugerenciasProveedor.length ? 'p27-x-proveedores' : undefined}
+                        value={String(ed.valores[c.col] ?? '')} onChange={(e) => ponerDato(c.col, e.target.value)} placeholder={c.placeholder}
+                        className={`${campoCls} disabled:bg-slate-50 ${c.tipo === 'alfanumerico' ? 'font-mono' : ''} ${err ? '!border-red-300' : ''}`} />
+                      {err && <p className="text-[11px] font-medium text-red-600 mt-1">{err}</p>}
+                    </div>
+                  );
+                })}
+                {sugerenciasProveedor.length > 0 && <datalist id="p27-x-proveedores">{sugerenciasProveedor.map((o) => <option key={o} value={o} />)}</datalist>}
+              </div>
+              <p className="mt-3 text-[11px] text-slate-400">Es el mismo dato que en Mis servicios 2027. Ahí también se marcan sus requisitos para liberar pago.</p>
+            </section>
+          )}
+
           {/* Heredado del servicio */}
-          <section className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+          {esPrincipal && <section className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
             <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-3">
               <Info className="h-3.5 w-3.5" /> Del servicio · se cambia en Mis servicios 2027
             </p>
@@ -218,13 +413,13 @@ const FichaPagos: React.FC<{
                 </div>
               ))}
             </dl>
-          </section>
+          </section>}
 
           {/* Contrato */}
           <section>
             <h4 className="flex items-center gap-2 text-sm font-bold text-slate-800 mb-3">
               <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-50 text-[#0F4C3A]"><Receipt className="h-4 w-4" /></span>
-              Montos del contrato
+              Montos del {varios ? tituloDe(indice) : 'contrato'}
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="sm:col-span-2">
@@ -232,7 +427,7 @@ const FichaPagos: React.FC<{
                 <div role="radiogroup" aria-label="Tipo de contrato" className="grid grid-cols-2 gap-2 sm:w-96">
                   {(['Abierto', 'Cerrado'] as const).map((t) => (
                     <button key={t} type="button" role="radio" aria-checked={tipo === t} disabled={!editable}
-                      onClick={() => { setTipo(tipo === t ? null : t); setError(null); }}
+                      onClick={() => { cambiar({ tipo: tipo === t ? null : t }); setError(null); }}
                       className={`rounded-xl border px-3 py-2 text-sm font-bold transition-colors ${tipo === t ? 'border-[#0F4C3A] bg-emerald-50 text-[#0F4C3A] ring-2 ring-[#0F4C3A]/15' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}>
                       {t}
                       <span className="block text-[10px] font-medium text-slate-400">{t === 'Abierto' ? 'Mínimo y máximo' : 'Monto adjudicado'}</span>
@@ -240,19 +435,33 @@ const FichaPagos: React.FC<{
                   ))}
                 </div>
               </div>
-              {tipo !== 'Cerrado' && dinero('Monto mínimo', minimo, setMinimo, 'p27-minimo')}
-              {tipo !== 'Cerrado' && dinero('Monto máximo', maximo, setMaximo, 'p27-maximo', 'Es el "Monto máximo 2027" del servicio.')}
-              {tipo !== 'Abierto' && dinero('Monto adjudicado (contrato cerrado)', adjudicado, setAdjudicado, 'p27-adjudicado')}
-              {dinero('Monto P.A.A.A.S.', paaas, setPaaas, 'p27-paaas')}
+              {tipo !== 'Cerrado' && dinero('Monto mínimo', 'minimo', 'p27-minimo')}
+              {tipo !== 'Cerrado' && dinero('Monto máximo', 'maximo', 'p27-maximo', esPrincipal ? 'Es el "Monto máximo 2027" del servicio.' : undefined)}
+              {tipo !== 'Abierto' && dinero('Monto adjudicado (contrato cerrado)', 'adjudicado', 'p27-adjudicado')}
+              {dinero('Monto P.A.A.A.S.', 'paaas', 'p27-paaas')}
               <div>
                 <label htmlFor="p27-factor" className={etiquetaCls}>Factor (anexo administrativo)</label>
-                <input id="p27-factor" disabled={!editable} value={factor} onChange={(e) => setFactor(e.target.value)} placeholder="Ej. 1.05" className={`${campoCls} disabled:bg-slate-50`} />
+                <input id="p27-factor" disabled={!editable} value={ed.factor} onChange={(e) => cambiar({ factor: e.target.value })} placeholder="Ej. 1.05" className={`${campoCls} disabled:bg-slate-50`} />
               </div>
               <div className="sm:col-span-2">
                 <label htmlFor="p27-obs" className={etiquetaCls}>Observaciones</label>
-                <textarea id="p27-obs" rows={2} disabled={!editable} value={observaciones} onChange={(e) => setObservaciones(e.target.value)} className={`${campoCls} resize-y disabled:bg-slate-50`} placeholder="Algo que convenga saber de los pagos de este contrato." />
+                <textarea id="p27-obs" rows={2} disabled={!editable} value={ed.observaciones} onChange={(e) => cambiar({ observaciones: e.target.value })} className={`${campoCls} resize-y disabled:bg-slate-50`} placeholder="Algo que convenga saber de los pagos de este contrato." />
               </div>
             </div>
+            {!varios && editable && extrasDisponible !== null && (
+              <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                {extrasDisponible ? (
+                  <>
+                    <button type="button" onClick={agregarContrato} className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100">
+                      <Plus className="h-3.5 w-3.5" /> Agregar otro contrato
+                    </button>
+                    <span className="text-[11px] text-slate-400">Sólo si tuvo más de un contrato en el año: cada uno lleva sus montos y sus pagos.</span>
+                  </>
+                ) : (
+                  <span className="text-[11px] text-slate-400">Para registrar más de un contrato falta activarlo en la base de datos (migración 20261209000000).</span>
+                )}
+              </div>
+            )}
           </section>
 
           {/* Calendario de pagos */}
@@ -260,7 +469,7 @@ const FichaPagos: React.FC<{
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <h4 className="flex items-center gap-2 text-sm font-bold text-slate-800">
                 <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-50 text-[#0F4C3A]"><CalendarRange className="h-4 w-4" /></span>
-                Calendario de pagos 2027
+                Calendario de pagos 2027{varios ? ` · ${tituloDe(indice)}` : ''}
               </h4>
               {editable && (
                 <button type="button" onClick={repartirMonto} disabled={!monto || !vigencia.length}
@@ -291,12 +500,12 @@ const FichaPagos: React.FC<{
             {/* El mes elegido */}
             <div className="mt-3 rounded-2xl border border-slate-200 p-4">
               <div className="flex items-center justify-between gap-2 mb-3">
-                <button type="button" onClick={() => setMes((x) => Math.max(1, x - 1))} disabled={mes === 1} aria-label="Mes anterior" className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ChevronLeft className="h-4 w-4" /></button>
+                <button type="button" onClick={() => setMes(mes - 1)} disabled={mes === 1} aria-label="Mes anterior" className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ChevronLeft className="h-4 w-4" /></button>
                 <p className="text-sm font-bold text-slate-800">
                   {MESES[mes - 1]} 2027
                   {!vigencia.includes(mes) && <span className="ml-2 text-[11px] font-semibold text-amber-600">fuera de la vigencia</span>}
                 </p>
-                <button type="button" onClick={() => setMes((x) => Math.min(12, x + 1))} disabled={mes === 12} aria-label="Mes siguiente" className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ChevronRight className="h-4 w-4" /></button>
+                <button type="button" onClick={() => setMes(mes + 1)} disabled={mes === 12} aria-label="Mes siguiente" className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ChevronRight className="h-4 w-4" /></button>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                 {([{ campo: 'programado', etiqueta: 'Programado (calendario)' }, ...PARTIDAS] as const).map((p) => (
@@ -304,7 +513,7 @@ const FichaPagos: React.FC<{
                     <label htmlFor={`p27-${p.campo}`} className={`${etiquetaCls} lg:min-h-[2.4rem] lg:flex lg:items-end ${p.campo === 'deductivas' ? 'text-red-600' : ''}`}>{p.etiqueta}</label>
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-400 pointer-events-none">{p.campo === 'deductivas' ? '−$' : '$'}</span>
-                      <input id={`p27-${p.campo}`} inputMode="decimal" disabled={!editable} value={mesesTxt[mes - 1][p.campo]}
+                      <input id={`p27-${p.campo}`} inputMode="decimal" disabled={!editable} value={ed.mesesTxt[mes - 1][p.campo]}
                         onChange={(e) => poner(p.campo, e.target.value)} placeholder="0.00"
                         className={`${campoCls} ${p.campo === 'deductivas' ? 'pl-9' : 'pl-7'} disabled:bg-slate-50 ${p.campo === 'programado' ? 'bg-emerald-50/50' : ''}`} />
                     </div>
@@ -349,6 +558,11 @@ const FichaPagos: React.FC<{
                 </tfoot>
               </table>
             </div>
+            {varios && (
+              <p className="mt-2 text-xs text-slate-500">
+                {tituloDe(indice)}: saldo <b className="text-slate-700 tabular-nums">{formatoMoneda(r.saldo)}</b> · avance <b className="text-slate-700">{formatoPct(r.avance)}</b>
+              </p>
+            )}
           </section>
 
           {avisos.filter((a) => a.nivel === 'aviso').length > 0 && (
@@ -362,12 +576,18 @@ const FichaPagos: React.FC<{
 
         {/* Resumen y guardar */}
         <div className="flex-shrink-0 border-t border-slate-100 bg-slate-50/80 px-5 sm:px-6 py-3 space-y-2">
+          {varios && (
+            <p className="text-[11px] font-semibold text-slate-500">
+              Todo el servicio: suma de los {contratos.length} contratos
+              {total.sinMonto > 0 && <span className="text-amber-700"> · falta el monto de {total.sinMonto === 1 ? 'un contrato' : `${total.sinMonto} contratos`} con pagos para calcular saldo y avance</span>}
+            </p>
+          )}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
             {[
-              ['Total pagado', formatoMoneda(r.pagado)],
-              ['Saldo restante', formatoMoneda(r.saldo)],
-              ['Avance', formatoPct(r.avance)],
-              ['Remanente', formatoMoneda(r.remanente)],
+              ['Total pagado', formatoMoneda(total.pagado)],
+              ['Saldo restante', formatoMoneda(total.saldo)],
+              ['Avance', formatoPct(total.avance)],
+              ['Remanente', formatoMoneda(total.remanente)],
             ].map(([k, v]) => (
               <div key={k} className="rounded-xl bg-white border border-slate-200 px-3 py-1.5">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{k}</p>
@@ -486,6 +706,7 @@ const AyudaPagos: React.FC<{ onCerrar: () => void; puedeCapturar: boolean }> = (
               <li>No deja guardar cantidades negativas ni deductivas mayores que lo pagado en el mes.</li>
               <li>Avisa (pero sí guarda) si un pago cae fuera de la vigencia o si lo programado o pagado pasa el monto del contrato.</li>
               <li>Si cambias el monto máximo aquí, también cambia en Mis servicios: es el mismo dato.</li>
+              <li>¿El servicio tuvo más de un contrato en el año? Pulsa <b>Agregar otro contrato</b> dentro de su ficha: cada contrato lleva sus montos y su calendario, y los totales suman todos.</li>
               <li>Cada quien registra pagos de sus servicios; un administrador, de todos.</li>
               <li>"Sólo con contrato o pagos" deja ver únicamente los que ya tienen contrato, están adjudicados o tienen pagos.</li>
             </ul>
@@ -506,7 +727,10 @@ const AyudaPagos: React.FC<{ onCerrar: () => void; puedeCapturar: boolean }> = (
 
 type FiltroTipo = 'todos' | TipoContratacion;
 
-const Pagos2027: React.FC<Props> = ({ servicios, contratos, mensual, disponible, puedeEditar, colorDeEstatus, onGuardar, onAbrirFicha }) => {
+const Pagos2027: React.FC<Props> = ({
+  servicios, contratos, mensual, disponible, extras, mensualExtra, extrasDisponible, puedeQuitarContrato, sugerenciasProveedor,
+  puedeEditar, colorDeEstatus, onGuardar, onAbrirFicha,
+}) => {
   const [filtroTipo, setFiltroTipo] = useState<FiltroTipo>('todos');
   // De entrada, todos: en 2027 casi nada está adjudicado todavía y con el
   // filtro puesto la pantalla salía vacía. La casilla deja ver sólo los que
@@ -526,12 +750,22 @@ const Pagos2027: React.FC<Props> = ({ servicios, contratos, mensual, disponible,
   const filas = useMemo(() => servicios.map((row) => {
     const id = idDe(row);
     const contrato = contratos.find((c) => c.servicio_id === id) ?? null;
-    const meses = mesesDe(id, mensual);
-    const monto = montoContrato(aNumero(row[COLUMNA_MAXIMO]), contrato);
-    return { row, id, contrato, meses, resumen: resumenPagos(meses, monto), tipo: tipoContratacionDe(row) };
-  }), [servicios, contratos, mensual]);
+    const mesesPrincipal = mesesDe(id, mensual);
+    const adicionales = contratosExtraDe(id, extras);
+    // Los totales son del servicio: la suma de todos sus contratos.
+    const todos = [
+      { meses: mesesPrincipal, monto: montoContrato(aNumero(row[COLUMNA_MAXIMO]), contrato) },
+      ...adicionales.map((c) => ({ meses: mesesDeExtra(c, mensualExtra), monto: montoContrato(c.monto_maximo, c) })),
+    ];
+    return {
+      row, id, contrato, mesesPrincipal, adicionales,
+      meses: adicionales.length ? sumarContratos(id, todos.map((t) => t.meses)) : mesesPrincipal,
+      resumen: resumenServicio(todos),
+      tipo: tipoContratacionDe(row),
+    };
+  }), [servicios, contratos, mensual, extras, mensualExtra]);
 
-  const conContrato = filas.filter((f) => tieneContrato(f.row) || f.resumen.mesesCapturados > 0);
+  const conContrato = filas.filter((f) => tieneContrato(f.row) || f.adicionales.length > 0 || f.resumen.mesesCapturados > 0);
   const base = soloContrato ? conContrato : filas;
   const cuentaTipo = {
     todos: base.length,
@@ -541,7 +775,8 @@ const Pagos2027: React.FC<Props> = ({ servicios, contratos, mensual, disponible,
   const q = busqueda.trim().toLowerCase();
   const visibles = base
     .filter((f) => filtroTipo === 'todos' || f.tipo === filtroTipo)
-    .filter((f) => !q || [nombreDe(f.row), texto(f.row, 'No. GPYC'), texto(f.row, 'Proveedor'), texto(f.row, 'No. de contrato')].some((v) => v.toLowerCase().includes(q)))
+    .filter((f) => !q || [nombreDe(f.row), texto(f.row, 'No. GPYC'), texto(f.row, 'Proveedor'), texto(f.row, 'No. de contrato'),
+      ...f.adicionales.flatMap((c) => [c.proveedor ?? '', c.no_contrato ?? ''])].some((v) => v.toLowerCase().includes(q)))
     .sort((a, b) => (numeroFolio(a.row['No. GPYC']) ?? Infinity) - (numeroFolio(b.row['No. GPYC']) ?? Infinity) || a.id - b.id);
 
   // Totales de lo que se está viendo.
@@ -557,6 +792,7 @@ const Pagos2027: React.FC<Props> = ({ servicios, contratos, mensual, disponible,
   }));
   const topeMes = Math.max(1, ...porMes.map((x) => Math.max(x.programado, x.pagado)));
 
+  const numAdicionales = conContrato.reduce((n, f) => n + f.adicionales.length, 0);
   const elegido = filas.find((f) => f.id === abierto) ?? null;
 
   return (
@@ -592,7 +828,7 @@ const Pagos2027: React.FC<Props> = ({ servicios, contratos, mensual, disponible,
       {/* Totales */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         {[
-          ['Contratos', `${conContrato.length} de ${filas.length}`, 'con contrato o pagos'],
+          ['Contratos', `${conContrato.length} de ${filas.length}`, numAdicionales ? `con contrato o pagos · ${numAdicionales} contrato${numAdicionales !== 1 ? 's' : ''} adicional${numAdicionales !== 1 ? 'es' : ''}` : 'con contrato o pagos'],
           ['Monto de los contratos', formatoMoneda(centavos(tot.monto)), 'máximo o adjudicado'],
           ['Programado 2027', formatoMoneda(centavos(tot.programado)), 'calendario de pagos'],
           ['Pagado', formatoMoneda(centavos(tot.pagado)), tot.monto ? `${formatoPct(tot.pagado / tot.monto)} de avance` : ''],
@@ -679,12 +915,20 @@ const Pagos2027: React.FC<Props> = ({ servicios, contratos, mensual, disponible,
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border" style={{ borderColor: color, backgroundColor: `${color}18`, color: '#1e293b' }}>
                         <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: color }} /> {est || 'Sin estatus'}
                       </span>
-                      {f.contrato?.tipo_contrato && <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Contrato {f.contrato.tipo_contrato.toLowerCase()}</span>}
+                      {f.adicionales.length > 0 && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border border-slate-200 bg-slate-50 text-slate-600"><Files className="h-3 w-3" /> {f.adicionales.length + 1} contratos</span>
+                      )}
+                      {!f.adicionales.length && f.contrato?.tipo_contrato && <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Contrato {f.contrato.tipo_contrato.toLowerCase()}</span>}
                     </div>
                     <p className="text-sm font-bold text-slate-800 leading-snug">{nombreDe(f.row)}</p>
                     <p className="text-[11px] text-slate-500 mt-0.5 truncate">
                       {[texto(f.row, 'Proveedor'), texto(f.row, 'No. de contrato')].filter(Boolean).join(' · ') || 'Sin proveedor ni contrato todavía'}
                     </p>
+                    {f.adicionales.map((c, i) => (
+                      <p key={c.id} className="text-[11px] text-slate-500 truncate">
+                        <b className="font-semibold text-slate-600">{tituloContrato(i)}:</b> {[c.proveedor, c.no_contrato].filter(Boolean).join(' · ')}
+                      </p>
+                    ))}
                   </div>
                   {texto(f.row, 'No. GPYC') && (
                     <span className="flex-shrink-0 px-2.5 py-1 rounded-lg border border-slate-300 bg-white font-mono text-[11px] font-bold text-slate-700">{texto(f.row, 'No. GPYC')}</span>
@@ -716,7 +960,7 @@ const Pagos2027: React.FC<Props> = ({ servicios, contratos, mensual, disponible,
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 mt-auto pt-1">
-                  <button type="button" onClick={() => setAbierto(f.id)} disabled={disponible === null}
+                  <button type="button" onClick={() => setAbierto(f.id)} disabled={disponible === null || extrasDisponible === null}
                     className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold ${editable ? 'bg-[#0F4C3A] text-white hover:bg-[#0d3f30] shadow-sm' : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'} disabled:opacity-40`}>
                     <Receipt className="h-3.5 w-3.5" /> {editable ? 'Registrar pagos' : 'Ver pagos'}
                   </button>
@@ -744,7 +988,12 @@ const Pagos2027: React.FC<Props> = ({ servicios, contratos, mensual, disponible,
           key={elegido.id}
           row={elegido.row}
           contrato={elegido.contrato}
-          meses={elegido.meses}
+          meses={elegido.mesesPrincipal}
+          extras={elegido.adicionales}
+          mensualExtra={mensualExtra}
+          extrasDisponible={extrasDisponible}
+          puedeQuitarContrato={puedeQuitarContrato}
+          sugerenciasProveedor={sugerenciasProveedor}
           editable={!!disponible && puedeEditar(elegido.row)}
           onCerrar={() => setAbierto(null)}
           onGuardar={onGuardar}

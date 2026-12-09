@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight, CheckCircle2, Clock, AlertTriangle, ShieldAlert, FileText, StickyNote, X, Loader2, Search,
   CalendarClock, Play, Ban, Undo2, Lock, ClipboardEdit, Inbox, Hourglass, Plus, Pencil, Package, Wrench,
-  LayoutGrid, CalendarDays,
+  LayoutGrid, CalendarDays, Files,
 } from 'lucide-react';
 import {
   FASES, INDICE_ADJUDICADO, INDICE_CANCELADO, ESTATUS_CANCELADO, planAvanzar, valoresPrevios, aISO, deISO,
@@ -10,6 +10,7 @@ import {
 } from '../utils/avanceFase';
 import { claveContrato } from '../utils/fichaServicio';
 import { numeroFolio, type TipoContratacion } from '../utils/servicio2027';
+import { contratosExtraDe, type CambiosContratos, type ContratoExtra } from '../utils/contratosExtra';
 import FormularioServicio2027 from './FormularioServicio2027';
 
 // "Mis servicios": la bandeja de cada responsable. En vez de buscar celdas en
@@ -72,7 +73,16 @@ interface Props {
     responsableFijo?: boolean;
     sugerencias: Record<string, string[]>;
     renderEstatus: (valor: string, onChange: (v: string) => void) => React.ReactNode;
-    onCrear: (datos: Record<string, any>) => Promise<string | null>;
+    /** Da de alta. Devuelve la fila creada, o el mensaje de error. */
+    onCrear: (datos: Record<string, any>) => Promise<{ row?: Record<string, any>; error?: string }>;
+    /** Contratos adicionales: los servicios con más de un contrato en el año. */
+    contratos: {
+      todos: ContratoExtra[];
+      disponibles: boolean | null;
+      pagado: (id: string) => number;
+      puedeQuitar: (id: string) => boolean;
+      onGuardar: (row: Record<string, any>, cambios: CambiosContratos) => Promise<string | null>;
+    };
   };
   /** 2027: el calendario de seguimiento, en su propia pestaña. */
   seguimiento?: () => React.ReactNode;
@@ -479,7 +489,12 @@ const MisServicios: React.FC<Props> = ({
   const [busqueda, setBusqueda] = useState('');
   const [avanzando, setAvanzando] = useState<string | null>(null);
   const [contratoDe, setContratoDe] = useState<string | null>(null);
-  const [ultimo, setUltimo] = useState<{ key: string; nombre: string; previos: Record<string, any>; descripcion: string } | null>(null);
+  // previos null: se avisa que se guardó, pero no hay qué deshacer (contratos adicionales).
+  const [ultimo, setUltimo] = useState<{ key: string; nombre: string; previos: Record<string, any> | null; descripcion: string } | null>(null);
+  // Alta que sí se guardó pero cuyos contratos adicionales fallaron: al
+  // reintentar se completa ésa, no se da de alta otra vez.
+  const altaPendiente = useRef<{ row: Record<string, any>; datos: Record<string, any> } | null>(null);
+  const contratosDe = (row: Record<string, any>) => (captura ? contratosExtraDe(Number(row.ID), captura.contratos.todos) : []);
   const [deshaciendo, setDeshaciendo] = useState(false);
   const [avisoError, setAvisoError] = useState<string | null>(null);
 
@@ -530,7 +545,7 @@ const MisServicios: React.FC<Props> = ({
   const itemEdicion = porKey(editando);
 
   const deshacer = async () => {
-    if (!ultimo) return;
+    if (!ultimo?.previos) return;
     const it = porKey(ultimo.key);
     if (!it) return;
     setDeshaciendo(true);
@@ -697,6 +712,11 @@ const MisServicios: React.FC<Props> = ({
                         <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: it.color }} />
                         {it.estatus || 'Sin estatus'}
                       </span>
+                      {contratosDe(it.row).length > 0 && (
+                        <span title="Este servicio tiene más de un contrato en el año: se ven y se cambian con Editar" className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border border-slate-200 bg-slate-50 text-slate-600">
+                          <Files className="h-3 w-3" /> {contratosDe(it.row).length + 1} contratos
+                        </span>
+                      )}
                       {it.gerencia && <span className="text-[11px] text-slate-400 truncate">{it.gerencia}</span>}
                     </div>
                     <button type="button" onClick={() => onAbrirFicha(it.row, it.nombre)} className="text-left text-sm font-bold text-slate-800 leading-snug hover:text-[#0F4C3A]">
@@ -796,9 +816,11 @@ const MisServicios: React.FC<Props> = ({
         <div role="status" className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[9996] flex items-center gap-3 rounded-2xl bg-slate-900 text-white pl-4 pr-2 py-2 shadow-2xl max-w-[calc(100vw-2rem)]">
           <CheckCircle2 className="h-4 w-4 text-emerald-400 flex-shrink-0" />
           <span className="text-sm truncate"><b>{ultimo.descripcion}</b> · {ultimo.nombre}</span>
-          <button onClick={deshacer} disabled={deshaciendo} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-sm font-bold flex-shrink-0">
-            {deshaciendo ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Undo2 className="h-3.5 w-3.5" />} Deshacer
-          </button>
+          {ultimo.previos && (
+            <button onClick={deshacer} disabled={deshaciendo} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-sm font-bold flex-shrink-0">
+              {deshaciendo ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Undo2 className="h-3.5 w-3.5" />} Deshacer
+            </button>
+          )}
           <button onClick={() => setUltimo(null)} aria-label="Cerrar aviso" className="p-1.5 rounded-lg text-white/50 hover:text-white"><X className="h-4 w-4" /></button>
         </div>
       )}
@@ -831,14 +853,50 @@ const MisServicios: React.FC<Props> = ({
           sugerencias={captura.sugerencias}
           folioSiguiente={folioSiguiente}
           renderEstatus={captura.renderEstatus}
-          onCerrar={() => { setCreando(false); setEditando(null); }}
-          onGuardar={async (datos) => {
-            if (creando) return captura.onCrear(datos);
+          contratosExtra={creando ? [] : contratosDe(itemEdicion!.row)}
+          contratosDisponibles={captura.contratos.disponibles}
+          pagadoContrato={captura.contratos.pagado}
+          puedeQuitarContrato={captura.contratos.puedeQuitar}
+          onCerrar={() => { setCreando(false); setEditando(null); altaPendiente.current = null; }}
+          onGuardar={async (datos, contratos) => {
+            if (creando) {
+              const previa = altaPendiente.current;
+              let row = previa?.row;
+              if (previa) {
+                // Lo que se haya corregido (o borrado) desde el primer intento.
+                const cambios = { ...Object.fromEntries(Object.keys(previa.datos).map((k) => [k, null])), ...datos };
+                const pendientes = Object.fromEntries(Object.entries(cambios).filter(([k, v]) => v !== (previa.datos[k] ?? null)));
+                if (Object.keys(pendientes).length) {
+                  const err = await onAplicar(previa.row, pendientes, 'Ficha editada');
+                  if (err) return err;
+                  previa.datos = datos;
+                }
+              } else {
+                const alta = await captura.onCrear(datos);
+                if (alta.error || !alta.row) return alta.error ?? 'No se pudo agregar.';
+                row = alta.row;
+              }
+              if (!contratos) return null;
+              const err = await captura.contratos.onGuardar(row!, contratos);
+              if (!err) return null;
+              altaPendiente.current = previa ?? { row: row!, datos };
+              return `Ya quedó agregado${folioDe?.(row!) ? ` como ${folioDe(row!)}` : ''}, pero faltaron los otros contratos. ${err} Vuelve a pulsar Agregar para completarlo.`;
+            }
             const it = itemEdicion!;
+            const hayDatos = Object.keys(datos).length > 0;
             const previos = valoresPrevios(it.row, datos);
-            const err = await onAplicar(it.row, datos, 'Ficha editada');
-            if (!err) setUltimo({ key: it.key, nombre: it.nombre, previos, descripcion: 'Ficha actualizada' });
-            return err;
+            if (hayDatos) {
+              const err = await onAplicar(it.row, datos, 'Ficha editada');
+              if (err) return err;
+            }
+            if (contratos) {
+              const err = await captura.contratos.onGuardar(it.row, contratos);
+              if (err) return err;
+            }
+            // Deshacer sólo regresa lo del servicio; si se tocaron los otros
+            // contratos no se ofrece, para no dejarlo a medias.
+            setUltimo({ key: it.key, nombre: it.nombre, previos: contratos ? null : previos, descripcion: contratos && !hayDatos ? 'Contratos actualizados' : 'Ficha actualizada' });
+            return null;
           }}
         />
       )}
