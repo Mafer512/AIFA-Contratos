@@ -89,6 +89,16 @@
   .ayuda-punto { animation: none; opacity: 0.6; }
 }
 
+/* ── Globos de la barra de agenda (components/GloboAgenda.tsx) ── */
+@keyframes globo-entrada {
+  from { opacity: 0; transform: translateY(-6px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+.globo-entrada { animation: globo-entrada 170ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .globo-entrada { animation: none; }
+}
+
 /* ─────────────────────────────────────────────────────────────
    react-big-calendar — AIFA Professional Theme
    ─────────────────────────────────────────────────────────────*/

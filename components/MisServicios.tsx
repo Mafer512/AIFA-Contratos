@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight, CheckCircle2, Clock, AlertTriangle, ShieldAlert, FileText, StickyNote, X, Loader2, Search,
   CalendarClock, Play, Ban, Undo2, Lock, ClipboardEdit, Inbox, Hourglass, Plus, Pencil, Package, Wrench,
@@ -88,6 +88,9 @@ interface Props {
   };
   /** 2027: el calendario de seguimiento, en su propia pestaña. */
   seguimiento?: () => React.ReactNode;
+  /** Pidieron abrir el calendario desde fuera (la barra de agenda); se avisa al atenderlo. */
+  abrirSeguimiento?: boolean;
+  onSeguimientoAbierto?: () => void;
   /** 2027: número interno del servicio (GPyC-001), arriba a la derecha de la tarjeta. */
   folioDe?: (row: Record<string, any>) => string | null;
   /** 2027: el número que probablemente le tocará al siguiente. */
@@ -485,11 +488,16 @@ type FiltroTipo = 'todos' | TipoContratacion;
 
 const MisServicios: React.FC<Props> = ({
   anio, items: todosLosItems, columnaEstatus, columnas, sugerencias, responsables, filtroResponsable, onFiltroResponsable,
-  onAplicar, onNota, onAbrirFicha, onAbrirNotas, tipoDe, captura, seguimiento, folioDe, folioSiguiente, ayuda,
+  onAplicar, onNota, onAbrirFicha, onAbrirNotas, tipoDe, captura, seguimiento, abrirSeguimiento, onSeguimientoAbierto, folioDe, folioSiguiente, ayuda,
 }) => {
   const [filtro, setFiltro] = useState<Filtro>('atencion');
   const [filtroTipo, setFiltroTipo] = useState<FiltroTipo>('todos');
   const [vista, setVista] = useState<'servicios' | 'seguimiento'>('servicios');
+  useLayoutEffect(() => {
+    if (!abrirSeguimiento) return;
+    setVista('seguimiento');
+    onSeguimientoAbierto?.();
+  }, [abrirSeguimiento, onSeguimientoAbierto]);
   const [editando, setEditando] = useState<string | null>(null);
   const [creando, setCreando] = useState(false);
   const [guia, setGuia] = useState<TemaGuia | null>(null);

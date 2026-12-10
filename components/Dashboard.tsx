@@ -41,6 +41,7 @@ import MisServicios, { datosFaltantes, type ColumnasContrato, type ItemBandeja }
 import DescargarReporte from './DescargarReporte';
 import Auditoria from './Auditoria';
 import PPI from './PPI';
+import { Globo, GloboTexto, TarjetaEvento, ListaEventos } from './GloboAgenda';
 import AsistenteAyuda from './AsistenteAyuda';
 import { ANIOS_GUIA } from '../utils/guiaMisServicios';
 import Pagos2027, { type GuardadoPagos } from './Pagos2027';
@@ -1493,6 +1494,9 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
   const [estatus2026CalendarView, setEstatus2026CalendarView] = useState<View>('month');
   const [estatus2026CalendarDate, setEstatus2026CalendarDate] = useState(new Date());
   const [showEstatus2026CalendarInfo, setShowEstatus2026CalendarInfo] = useState(false);
+  // La barra de agenda pide el Seguimiento de Mis servicios 2027.
+  const [pideSeguimiento2027, setPideSeguimiento2027] = useState(false);
+  const seguimiento2027Abierto = useCallback(() => setPideSeguimiento2027(false), []);
   const [calSelDay, setCalSelDay] = useState<Date | null>(null);
   const [calHovEvt, setCalHovEvt] = useState<{ ev: any; x: number; y: number } | null>(null);
   const calDetailRef = useRef<HTMLDivElement>(null);
@@ -9169,6 +9173,20 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
     const events: any[] = [];
     if (!estatusAnioData.length) return events;
 
+    // Lo que muestra el globo de la barra de agenda además de la fecha.
+    const texto = (v: unknown) => String(v ?? '').trim() || undefined;
+    const datosDe = (row: Record<string, any>) => {
+      const crudo = estatus2026EstatusColumnField ? row[estatus2026EstatusColumnField] : null;
+      const estatus = normalizeEstatus2026Value(crudo) || texto(crudo);
+      return {
+        estatus,
+        colorEstatus: estatus ? colorDeEstatus(estatus) : undefined,
+        gerencia: estatus2026GerenciaFieldSummary ? texto(row[estatus2026GerenciaFieldSummary]) : undefined,
+        responsable: texto(row.Responsable),
+        folio: texto(row['No. GPYC']),
+      };
+    };
+
     const dateColDefs: { fragments: string[]; label: string; color: string }[] = [
       { fragments: ['fallo'], label: 'Fallo', color: '#EF4444' },
       { fragments: ['apertura'], label: 'Apertura de Proposiciones', color: '#EC4899' },
@@ -9201,6 +9219,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
         const serviceName = estatus2026ServiceNameFieldSummary
           ? String(row[estatus2026ServiceNameFieldSummary] ?? 'Servicio sin nombre')
           : 'Servicio sin nombre';
+        const datos = datosDe(row);
         Object.entries(ETIQUETAS_CALENDARIO_2027).forEach(([col, label]) => {
           const date = parseFechaFlexible(row[col]);
           if (!date) return;
@@ -9212,7 +9231,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
             start: date,
             end: date,
             allDay: true,
-            resource: { color: colorFase(col) ?? colorRubro(col), serviceName, type: label },
+            resource: { ...datos, color: colorFase(col) ?? colorRubro(col), serviceName, type: label },
           });
         });
         contratosExtraDe(Number(row.ID), contratosExtra).forEach((c, i) => {
@@ -9225,7 +9244,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
               start: date,
               end: date,
               allDay: true,
-              resource: { color: colorFase(columna) ?? colorRubro(columna), serviceName: nombreContrato, type: etiqueta },
+              resource: { ...datos, color: colorFase(columna) ?? colorRubro(columna), serviceName: nombreContrato, type: etiqueta },
             });
           });
         });
@@ -9248,6 +9267,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
       const serviceName = estatus2026ServiceNameFieldSummary
         ? String(row[estatus2026ServiceNameFieldSummary] ?? 'Servicio sin nombre')
         : 'Servicio sin nombre';
+      const datos = datosDe(row);
       dateColumns.forEach(({ col, label, color }) => {
         const dateVal = row[col];
         if (!dateVal) return;
@@ -9262,13 +9282,16 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
           start: date,
           end: date,
           allDay: true,
-          resource: { color, serviceName, type: label },
+          resource: { ...datos, color, serviceName, type: label },
         });
       });
     });
 
     return events;
-  }, [estatusAnioData, estatus2026ServiceNameFieldSummary, anioActivo, contratosExtra]);
+  }, [
+    estatusAnioData, estatus2026ServiceNameFieldSummary, anioActivo, contratosExtra,
+    estatus2026EstatusColumnField, estatus2026GerenciaFieldSummary, colorDeEstatus,
+  ]);
   // ── END CALENDAR EVENTS ESTATUS_2026 ──────────────────────────────────────
 
   const sortedProceduresData = useMemo(() => {
@@ -12169,31 +12192,35 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
                 )}
               </div>
               {user.role === UserRole.ADMIN && user.responsable && (
-                <button
-                  onClick={() => setViewAllServices(v => !v)}
-                  title={viewAllServices ? 'Ver solo mis servicios' : 'Ver todos los servicios'}
-                  className={`ml-1 p-1.5 rounded-full transition-colors border ${
-                    viewAllServices
-                      ? 'bg-[#0F4C3A] text-white border-[#0F4C3A] hover:bg-[#0a3528]'
-                      : 'hover:bg-slate-100 text-slate-400 hover:text-[#0F4C3A] border-transparent'
-                  }`}
-                >
-                  <Globe className="h-4 w-4" />
-                </button>
+                <Globo oscuro contenido={<GloboTexto titulo={viewAllServices ? 'Ver solo mis servicios' : 'Ver todos los servicios'} />}>
+                  <button
+                    onClick={() => setViewAllServices(v => !v)}
+                    aria-label={viewAllServices ? 'Ver solo mis servicios' : 'Ver todos los servicios'}
+                    className={`ml-1 p-1.5 rounded-full transition-colors border ${
+                      viewAllServices
+                        ? 'bg-[#0F4C3A] text-white border-[#0F4C3A] hover:bg-[#0a3528]'
+                        : 'hover:bg-slate-100 text-slate-400 hover:text-[#0F4C3A] border-transparent'
+                    }`}
+                  >
+                    <Globe className="h-4 w-4" />
+                  </button>
+                </Globo>
               )}
               {isAdmin && (
-                <button
-                  onClick={() => {
-                    handleSidebarSelection('accesos');
-                    setAccesosView('usuarios');
-                    setResetFeedback(null);
-                    fetchResponsableAdmin();
-                  }}
-                  className="ml-1 p-1.5 rounded-full hover:bg-slate-100 text-slate-400 hover:text-[#0F4C3A] transition-colors"
-                  title="Usuarios: altas, permisos y contraseñas"
-                >
-                  <Users className="h-4 w-4" />
-                </button>
+                <Globo oscuro contenido={<GloboTexto titulo="Usuarios" detalle="Altas, permisos y contraseñas" />}>
+                  <button
+                    onClick={() => {
+                      handleSidebarSelection('accesos');
+                      setAccesosView('usuarios');
+                      setResetFeedback(null);
+                      fetchResponsableAdmin();
+                    }}
+                    className="ml-1 p-1.5 rounded-full hover:bg-slate-100 text-slate-400 hover:text-[#0F4C3A] transition-colors"
+                    aria-label="Usuarios: altas, permisos y contraseñas"
+                  >
+                    <Users className="h-4 w-4" />
+                  </button>
+                </Globo>
               )}
             </div>
 
@@ -12201,9 +12228,11 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
         </header>
 
         {/* ══════════════════════════════════════════════════════════════
-            BARRA DE AGENDA — HOY / MAÑANA  (siempre visible)
+            BARRA DE AGENDA — HOY / MAÑANA
+            Es del año abierto, y la ve quien puede abrir el calendario de
+            ese año: Estatus servicios (2026) o Mis servicios (2027).
             ══════════════════════════════════════════════════════════════ */}
-        {ve('2026.estatus') && (() => {
+        {ve(anioActivo === 2027 ? '2027.mis' : '2026.estatus') && (() => {
           const _hoy = new Date(); _hoy.setHours(0, 0, 0, 0);
           const _mañana = new Date(_hoy.getTime() + 86_400_000);
           const _pasado = new Date(_mañana.getTime() + 86_400_000);
@@ -12214,31 +12243,40 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
           const MONTHS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
           const fmt = (d: Date) => `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
           const irCalendario = () => {
+            setEstatus2026CalendarDate(new Date());
+            if (anioActivo === 2027) {
+              setActiveAnioView('mis');
+              setPideSeguimiento2027(true);
+              return;
+            }
             setActiveTab('2026');
             setActiveAnioView('estatus');
             setEstatus2026Tab('calendar');
-            setEstatus2026CalendarDate(new Date());
           };
-          const renderChips = (evts: typeof calendarEvents2026) => {
+          const renderChips = (evts: typeof calendarEvents2026, dia: string) => {
             if (evts.length === 0) return <span className="text-xs text-slate-400 italic">Sin eventos</span>;
             return (
               <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                 {evts.slice(0, 3).map((ev, i) => {
                   const c = ev.resource?.color ?? '#3B82F6';
                   return (
-                    <button key={i} type="button" onClick={irCalendario} title={ev.title}
-                      className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold hover:scale-105 transition-transform truncate max-w-[160px]"
-                      style={{ borderColor: c + '60', backgroundColor: c + '18', color: c }}>
-                      <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: c }} />
-                      <span className="truncate">{ev.resource?.type ?? ev.title}</span>
-                    </button>
+                    <Globo key={i} contenido={<TarjetaEvento evento={ev} dia={dia} />}>
+                      <button type="button" onClick={irCalendario} aria-label={ev.title}
+                        className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold hover:scale-105 transition-transform truncate max-w-[160px]"
+                        style={{ borderColor: c + '60', backgroundColor: c + '18', color: c }}>
+                        <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: c }} />
+                        <span className="truncate">{ev.resource?.type ?? ev.title}</span>
+                      </button>
+                    </Globo>
                   );
                 })}
                 {evts.length > 3 && (
-                  <button type="button" onClick={irCalendario}
-                    className="text-xs font-bold text-slate-400 hover:text-[#0F4C3A] transition-colors">
-                    +{evts.length - 3} más
-                  </button>
+                  <Globo contenido={<ListaEventos eventos={evts.slice(3)} dia={dia} />}>
+                    <button type="button" onClick={irCalendario}
+                      className="text-xs font-bold text-slate-400 hover:text-[#0F4C3A] transition-colors">
+                      +{evts.length - 3} más
+                    </button>
+                  </Globo>
                 )}
               </div>
             );
@@ -12257,7 +12295,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
                     )}
                   </div>
                   <div className="hidden sm:flex flex-col leading-none gap-0.5">
-                    <span className="text-[10px] font-black uppercase tracking-widest text-[#0F4C3A]">Agenda 2026</span>
+                    <span className="text-[10px] font-black uppercase tracking-widest text-[#0F4C3A]">Agenda {anioActivo}</span>
                     <span className="text-[9px] text-slate-400">próx. 2 días</span>
                   </div>
                 </div>
@@ -12267,7 +12305,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
                     <div className="text-[8px] font-black uppercase tracking-widest text-white/80 leading-none">HOY</div>
                     <div className="text-[10px] font-bold text-white leading-tight mt-0.5 whitespace-nowrap">{fmt(_hoy)}</div>
                   </div>
-                  {renderChips(hoyEvts)}
+                  {renderChips(hoyEvts, 'Hoy')}
                 </div>
                 {/* ── MAÑANA ── */}
                 <div className="flex items-center gap-3 px-4 flex-1 min-w-0 border-r border-slate-200">
@@ -12275,7 +12313,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
                     <div className="text-[8px] font-black uppercase tracking-widest text-slate-400 leading-none">MÑN</div>
                     <div className="text-[10px] font-bold text-slate-600 leading-tight mt-0.5 whitespace-nowrap">{fmt(_mañana)}</div>
                   </div>
-                  {renderChips(mañanaEvts)}
+                  {renderChips(mañanaEvts, 'Mañana')}
                 </div>
                 {/* ── Ver calendario ── */}
                 <button type="button" onClick={irCalendario}
@@ -15204,6 +15242,8 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
                     tipoDe={anioActivo === 2027 ? tipoContratacionDe : undefined}
                     captura={capturaAnio}
                     seguimiento={anioActivo === 2027 ? renderCalendarioSeguimiento : undefined}
+                    abrirSeguimiento={pideSeguimiento2027}
+                    onSeguimientoAbierto={seguimiento2027Abierto}
                     folioDe={anioActivo === 2027 ? (row) => (String(row['No. GPYC'] ?? '').trim() || null) : undefined}
                     folioSiguiente={anioActivo === 2027 ? siguienteFolio(estatusAnioData) : undefined}
                     ayuda={{
