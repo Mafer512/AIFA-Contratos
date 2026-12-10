@@ -11,6 +11,7 @@
  * exactamente la suma de lo que se imprime renglón por renglón.
  */
 import { parseFechaFlexible } from '../fichaServicio';
+import { NOTAS_SEMAFORO, estadoDelContrato, estadosDelAnio, type EstadoMes, type SemaforoContrato } from './semaforo';
 
 export const MESES = [
   'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
@@ -42,6 +43,8 @@ export interface MesServicio {
   conDesglose: boolean;
   complemento: boolean | null;
   observacion: string;
+  /** Color del semáforo: qué quiere decir que el mes tenga o no importe. */
+  estado: EstadoMes;
 }
 
 export interface ServicioReporte {
@@ -59,6 +62,7 @@ export interface ServicioReporte {
   /** Avance sin tope; puede pasar de 100 si se pagó de más. */
   avance: number;
   meses: MesServicio[];
+  semaforo: SemaforoContrato;
   observaciones: string;
 }
 
@@ -218,6 +222,7 @@ export const construirReportePagos = (
 ): ReportePagos => {
   const columnas = Array.from(new Set(entrada.flatMap((p) => Object.keys(p.row ?? {}))));
   const col = resolverColumnas(columnas);
+  const generado = opciones.generado ?? new Date();
 
   const diferenciasMes: string[] = [];
   const capturasIlegibles: string[] = [];
@@ -228,7 +233,7 @@ export const construirReportePagos = (
     const id = texto(row.id ?? row.ID ?? p.key);
     const etiqueta = p.contrato || `ID ${id}`;
 
-    const meses: MesServicio[] = MESES.map((mes, i) => {
+    const capturados = MESES.map((mes, i) => {
       const c = col.meses[i];
       const leer = (columna: string | null) => {
         if (!columna) return 0;
@@ -265,13 +270,13 @@ export const construirReportePagos = (
       };
     });
 
-    const pagado = sumar(meses.map((m) => m.pago));
+    const pagado = sumar(capturados.map((m) => m.pago));
     if (Math.abs(pagado - redondear(p.paid)) >= 0.01) {
       diferenciasTotal.push(`${etiqueta}: tablero ${dinero(p.paid)}, suma de meses ${dinero(pagado)}`);
     }
     const montoMaximo = redondear(p.total);
 
-    return {
+    const datos = {
       id,
       contrato: texto(p.contrato),
       servicio: texto(p.service),
@@ -283,8 +288,13 @@ export const construirReportePagos = (
       pagado,
       saldo: Math.max(0, sumar([montoMaximo, -pagado])),
       avance: montoMaximo > 0 ? (pagado / montoMaximo) * 100 : 0,
-      meses,
       observaciones: col.observaciones ? texto(row[col.observaciones]) : '',
+    };
+    const estados = estadosDelAnio(datos, capturados.map((m) => m.pago), opciones.anio, generado);
+    return {
+      ...datos,
+      meses: capturados.map((m, i) => ({ ...m, estado: estados[i] })),
+      semaforo: estadoDelContrato(datos, estados),
     };
   });
 
@@ -408,7 +418,7 @@ export const construirReportePagos = (
 
   return {
     anio: opciones.anio,
-    generado: opciones.generado ?? new Date(),
+    generado,
     usuario: opciones.usuario,
     servicios: porId,
     serviciosPorPagado: porPagado,
@@ -448,5 +458,6 @@ export const NOTAS_METODOLOGICAS = [
   'Total pagado = suma de los pagos de enero a diciembre.',
   'Saldo restante = Monto máximo − Total pagado (cero cuando el contrato ya se pagó por completo).',
   'Avance = Total pagado ÷ Monto máximo. Los contratos sin monto máximo no entran en el avance global.',
+  ...NOTAS_SEMAFORO,
   'Importes en pesos mexicanos (MXN), redondeados al centavo; los totales se suman en centavos, por lo que coinciden con la suma de los renglones.',
 ];

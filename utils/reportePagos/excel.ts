@@ -6,12 +6,13 @@
  * Los totales usan SUBTOTAL para que respeten los filtros.
  */
 import ExcelJS from 'exceljs';
-import { MESES, NOTAS_METODOLOGICAS, fechaHora, sumar, type ReportePagos } from './datos';
+import { MESES, NOTAS_METODOLOGICAS, fechaHora, sumar, type ReportePagos, type ServicioReporte } from './datos';
 import type { Grafica } from './graficas';
 import {
   INSTITUCION, FUENTE_DATOS, indicadores, graficasConTitulo, leyendaCalidad, renglonesDesglose,
   subtituloReporte, tituloReporte, type EntradaFormato, type GraficaConTitulo,
 } from './comun';
+import { LEYENDA, TEXTO_MES, TONO_CONTRATO, TONO_MES, conteoSemaforo } from './semaforo';
 
 type Hoja = ExcelJS.Worksheet;
 
@@ -33,7 +34,7 @@ const C = {
 };
 
 const FMT = {
-  dinero: '"$"#,##0.00;[Red]-"$"#,##0.00;"–"',
+  dinero: '"$"#,##0.00;[Red]-"$"#,##0.00;"$"0.00',
   porcentaje: '0.0%',
   fecha: 'dd/mm/yyyy',
   entero: '#,##0',
@@ -173,6 +174,67 @@ const escribirTabla = (
 const subtotal = (col: number, a: number, b: number, resultado: number) =>
   ({ formula: `SUBTOTAL(109,${letra(col)}${a}:${letra(col)}${b})`, result: resultado });
 
+// ── Semáforo ───────────────────────────────────────────────────────────────
+
+/**
+ * Pinta los 12 meses y la columna de estado, y pone la leyenda arriba del
+ * encabezado (queda a la vista al bajar). Los meses siguen siendo números: el
+ * texto de los que están en cero lo pone el formato de la celda, así que
+ * sumas y filtros no cambian. Si se captura un importe, la celda pasa sola a
+ * verde; la columna de estado es la foto al corte.
+ */
+const pintarSemaforo = (ws: Hoja, servicios: ServicioReporte[], cEstado: number, cMes0: number) => {
+  const f0 = FILA_ENCABEZADO + 1;
+  const casilla = { style: 'medium', color: { argb: ARGB('FFFFFF') } } as const;
+  const bordes = { top: casilla, bottom: casilla, left: casilla, right: casilla };
+  servicios.forEach((s, n) => {
+    const estado = ws.getCell(f0 + n, cEstado);
+    const tc = TONO_CONTRATO[s.semaforo.estado];
+    estado.value = { richText: [
+      { text: '●  ', font: fuente({ tam: 11, color: tc.fondo }) },
+      { text: s.semaforo.texto, font: fuente({ negrita: true, color: tc.tinta }) },
+    ] };
+    estado.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+    s.meses.forEach((m, i) => {
+      const cell = ws.getCell(f0 + n, cMes0 + i);
+      const tono = TONO_MES[m.estado];
+      cell.fill = relleno(tono.fondo);
+      cell.font = fuente({ color: tono.tinta, negrita: ['sinPago', 'pendiente', 'liquidado'].includes(m.estado), tam: m.estado === 'pagado' ? 9 : 8 });
+      cell.border = bordes;
+      if (m.estado !== 'pagado') {
+        cell.numFmt = `"$"#,##0.00;[Red]-"$"#,##0.00;"${m.estado === 'liquidado' ? '✓ ' : ''}${TEXTO_MES[m.estado]}"`;
+        cell.alignment = { vertical: 'middle', horizontal: 'center' };
+      }
+    });
+  });
+  if (servicios.length) {
+    ws.addConditionalFormatting({
+      ref: `${letra(cMes0)}${f0}:${letra(cMes0 + 11)}${f0 + servicios.length - 1}`,
+      rules: [{
+        type: 'cellIs', operator: 'greaterThan', priority: 2, formulae: [0],
+        style: {
+          fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: ARGB(TONO_MES.pagado.fondo) } },
+          font: { color: { argb: ARGB(TONO_MES.pagado.tinta) } },
+        },
+      } as ExcelJS.ConditionalFormattingRule],
+    });
+  }
+
+  // Leyenda: muestra y significado, en pares de columnas sobre los meses.
+  const fl = FILA_ENCABEZADO - 1;
+  LEYENDA.forEach(({ estado, muestra, texto }, i) => {
+    const c = cMes0 + i * 2;
+    ws.mergeCells(fl, c, fl, c + 1);
+    const cell = ws.getCell(fl, c);
+    cell.value = estado === 'pagado' ? `${muestra}  ${texto}` : `${muestra}: ${texto.charAt(0).toLowerCase()}${texto.slice(1)}`;
+    cell.fill = relleno(TONO_MES[estado].fondo);
+    cell.font = fuente({ tam: 8, color: TONO_MES[estado].tinta });
+    cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    cell.border = bordes;
+  });
+  ws.getRow(fl).height = 26;
+};
+
 // ── Hojas de datos ─────────────────────────────────────────────────────────
 
 const HOJA_CONTRATOS = 'Contratos';
@@ -181,15 +243,16 @@ const HOJA_DESGLOSE = 'Desglose mensual';
 const hojaContratos = (wb: ExcelJS.Workbook, r: ReportePagos, titulo: string) => {
   const ws = wb.addWorksheet(HOJA_CONTRATOS, {
     properties: { tabColor: { argb: ARGB(C.serie) } },
-    views: [{ state: 'frozen', xSplit: 2, ySplit: FILA_ENCABEZADO, showGridLines: false }],
+    views: [{ state: 'frozen', xSplit: 3, ySplit: FILA_ENCABEZADO, showGridLines: false }],
   });
-  encabezadoHoja(ws, r, `${titulo} · Contratos`, `${r.servicios.length} contratos con sus pagos de enero a diciembre`);
+  encabezadoHoja(ws, r, `${titulo} · Contratos`, `${r.servicios.length} contratos: ${conteoSemaforo(r.servicios)}`);
 
-  const cMax = 8; const cMes0 = 9; const cTotal = cMes0 + 12; const cSaldo = cTotal + 1; const cAvance = cSaldo + 1;
+  const cEstado = 3; const cMax = 9; const cMes0 = 10; const cTotal = cMes0 + 12; const cSaldo = cTotal + 1; const cAvance = cSaldo + 1;
   const columnas: ColumnaHoja[] = [
     { titulo: 'ID', ancho: 6, alinear: 'center' },
+    { titulo: 'Servicio', ancho: 48, ajustar: true },
+    { titulo: 'Estado al corte', ancho: 22 },
     { titulo: 'No. de contrato', ancho: 26, ajustar: true },
-    { titulo: 'Objeto del contrato', ancho: 52, ajustar: true },
     { titulo: 'Proveedor', ancho: 30, ajustar: true },
     { titulo: 'Tipo de contrato', ancho: 11, alinear: 'center' },
     { titulo: 'Fecha de inicio', ancho: 12, formato: FMT.fecha, alinear: 'center' },
@@ -206,7 +269,7 @@ const hojaContratos = (wb: ExcelJS.Workbook, r: ReportePagos, titulo: string) =>
     const fila = f(n);
     return [
       Number.isFinite(Number(s.id)) ? Number(s.id) : s.id,
-      s.contrato, s.servicio, s.proveedor, s.tipoContrato,
+      s.servicio, s.semaforo.texto, s.contrato, s.proveedor, s.tipoContrato,
       fechaExcel(s.inicio), fechaExcel(s.termino),
       s.montoMaximo,
       ...s.meses.map((m) => m.pago),
@@ -218,7 +281,7 @@ const hojaContratos = (wb: ExcelJS.Workbook, r: ReportePagos, titulo: string) =>
   });
   const { fUltima } = escribirTabla(ws, columnas, filas, {
     total: (a, b) => [
-      null, 'Total', `${r.servicios.length} contratos`, null, null, null, null,
+      null, 'Total', null, `${r.servicios.length} contratos`, null, null, null, null,
       subtotal(cMax, a, b, r.totales.montoMaximo),
       ...r.porMes.map((m, i) => subtotal(cMes0 + i, a, b, m.pago)),
       subtotal(cTotal, a, b, r.totales.pagado),
@@ -228,6 +291,7 @@ const hojaContratos = (wb: ExcelJS.Workbook, r: ReportePagos, titulo: string) =>
     ],
     color: (_n, c) => (c === cSaldo - 1 ? C.saldo : undefined),
   });
+  pintarSemaforo(ws, r.servicios, cEstado, cMes0);
   barrasDeAvance(ws, `${letra(cAvance)}${FILA_ENCABEZADO + 1}:${letra(cAvance)}${fUltima}`);
   configurarImpresion(ws, r, `${titulo} · Contratos`, `${FILA_ENCABEZADO}:${FILA_ENCABEZADO}`);
   return { ws, cMax, cMes0, cTotal, fPrimera: FILA_ENCABEZADO + 1, fUltima };
@@ -242,9 +306,9 @@ const hojaDesglose = (wb: ExcelJS.Workbook, r: ReportePagos, titulo: string) => 
   encabezadoHoja(ws, r, `${titulo} · Desglose mensual`, `${renglones.length} meses con pagos o capturas; Pago del mes = Preventivos + Correctivos − Nota de crédito`);
   const columnas: ColumnaHoja[] = [
     { titulo: 'ID', ancho: 6, alinear: 'center' },
-    { titulo: 'No. de contrato', ancho: 26, ajustar: true },
-    { titulo: 'Mes', ancho: 12 },
     { titulo: 'Servicio', ancho: 48, ajustar: true },
+    { titulo: 'Mes', ancho: 12 },
+    { titulo: 'No. de contrato', ancho: 26, ajustar: true },
     { titulo: 'Preventivos', ancho: 16, formato: FMT.dinero },
     { titulo: 'Correctivos', ancho: 16, formato: FMT.dinero },
     { titulo: 'Nota de crédito (se resta)', ancho: 16, formato: FMT.dinero },
@@ -255,7 +319,7 @@ const hojaDesglose = (wb: ExcelJS.Workbook, r: ReportePagos, titulo: string) => 
   ];
   const filas = renglones.map(({ s, m }) => [
     Number.isFinite(Number(s.id)) ? Number(s.id) : s.id,
-    s.contrato, m.mes, s.servicio,
+    s.servicio, m.mes, s.contrato,
     m.preventivos || null, m.correctivos || null, m.notaCredito || null, m.pago,
     m.conDesglose ? 'Desglose' : 'Importe del mes',
     m.complemento === null ? '' : m.complemento ? 'Sí' : 'No',
@@ -320,22 +384,34 @@ const hojaMensualPorServicio = (wb: ExcelJS.Workbook, r: ReportePagos, titulo: s
     properties: { tabColor: { argb: ARGB('3A8466') } },
     views: [{ state: 'frozen', xSplit: 3, ySplit: FILA_ENCABEZADO, showGridLines: false }],
   });
-  encabezadoHoja(ws, r, `${titulo} · Pagos mensuales por servicio`, 'Pago neto de cada mes (Preventivos + Correctivos − Nota de crédito)');
+  encabezadoHoja(ws, r, `${titulo} · Pagos mensuales por servicio`, conteoSemaforo(r.serviciosPorPagado));
   const columnas: ColumnaHoja[] = [
     { titulo: '#', ancho: 5, alinear: 'center' },
     { titulo: 'Servicio', ancho: 52, ajustar: true },
+    { titulo: 'Estado al corte', ancho: 22 },
     { titulo: 'No. de contrato', ancho: 24, ajustar: true },
     ...MESES.map((m) => ({ titulo: m, ancho: 15, formato: FMT.dinero })),
     { titulo: 'Total pagado', ancho: 17, formato: FMT.dinero },
+    { titulo: 'Monto máximo', ancho: 17, formato: FMT.dinero },
+    { titulo: 'Saldo restante', ancho: 17, formato: FMT.dinero },
+    { titulo: 'Avance', ancho: 10, formato: FMT.porcentaje },
   ];
   const filas = r.serviciosPorPagado.map((s, n) => {
     const f = FILA_ENCABEZADO + 1 + n;
-    return [n + 1, s.servicio, s.contrato, ...s.meses.map((m) => m.pago),
-      { formula: `SUM(D${f}:O${f})`, result: s.pagado }] as ExcelJS.CellValue[];
+    return [n + 1, s.servicio, s.semaforo.texto, s.contrato, ...s.meses.map((m) => m.pago),
+      { formula: `SUM(E${f}:P${f})`, result: s.pagado },
+      s.montoMaximo,
+      { formula: `MAX(0,R${f}-Q${f})`, result: s.saldo },
+      { formula: `IF(R${f}>0,Q${f}/R${f},"")`, result: s.montoMaximo > 0 ? s.pagado / s.montoMaximo : '' }] as ExcelJS.CellValue[];
   });
-  escribirTabla(ws, columnas, filas, {
-    total: (a, b) => [null, 'Total', null, ...r.porMes.map((m, i) => subtotal(4 + i, a, b, m.pago)), subtotal(16, a, b, r.totales.pagado)],
+  const { fUltima } = escribirTabla(ws, columnas, filas, {
+    total: (a, b) => [null, 'Total', null, null, ...r.porMes.map((m, i) => subtotal(5 + i, a, b, m.pago)), subtotal(17, a, b, r.totales.pagado),
+      subtotal(18, a, b, r.totales.montoMaximo), subtotal(19, a, b, sumar(r.servicios.map((s) => s.saldo))),
+      { formula: `IF(R${b + 1}>0,Q${b + 1}/R${b + 1},"")`, result: r.totales.avance / 100 }],
+    color: (n, c) => (c === 18 ? (r.serviciosPorPagado[n].semaforo.estado === 'liquidado' ? C.ok : C.saldo) : undefined),
   });
+  pintarSemaforo(ws, r.serviciosPorPagado, 3, 5);
+  barrasDeAvance(ws, `T${FILA_ENCABEZADO + 1}:T${fUltima}`);
   configurarImpresion(ws, r, `${titulo} · Pagos mensuales por servicio`, `${FILA_ENCABEZADO}:${FILA_ENCABEZADO}`);
   return ws;
 };

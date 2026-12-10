@@ -772,11 +772,12 @@ export const TEMAS: Tema[] = [
           'Elige la pestaña **Tabla** o **Resumen pagos**: el reporte sale de la que tengas abierta.',
           'Pulsa **Descargar** y elige **Excel (.xlsx)**, **Word (.docx)** o **PDF**.',
           'Espera unos segundos: el archivo se descarga con gráficas y un control de calidad de los datos.',
+          'En los pagos mensuales, guíate por el semáforo: verde es pagado (**Liquidado** quiere decir que el contrato ya se pagó al 100%), amarillo es el mes recién cerrado que sigue pendiente, rojo es un mes anterior sin pago y gris es que ese mes no toca pago.',
         ],
         tip: 'Si aparece un aviso amarillo, el archivo sí se descargó, pero algún control pide revisión: el detalle está al final del reporte.',
         vistas: ['2026.pagos'],
         ir: { vista: '2026.pagos', detalle: 'resumenPagos', etiqueta: 'Ir a Pagos 2026' },
-        claves: 'descargar reporte excel word pdf exportar imprimir archivo xlsx docx bajar',
+        claves: 'descargar reporte excel word pdf exportar imprimir archivo xlsx docx bajar semaforo colores verde rojo amarillo liquidado',
       },
       {
         id: 'pagos.gasto',

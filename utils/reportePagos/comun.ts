@@ -8,6 +8,7 @@ import {
   observacionesRegistradas, ultimoMesConPago, type ReportePagos, type ServicioReporte,
 } from './datos';
 import type { Grafica, GraficasReporte } from './graficas';
+import { TEXTO_MES, conteoSemaforo, type EstadoContrato, type EstadoMes } from './semaforo';
 
 /** 'tabla' = reporte detallado de la Tabla de Pagos; 'resumen' = Resumen de pagos. */
 export type TipoReporte = 'tabla' | 'resumen';
@@ -42,7 +43,7 @@ export const nombreArchivo = (tipo: TipoReporte, formato: FormatoReporte, r: Rep
   return `${base}_${fecha}.${ext}`;
 };
 
-export const SIN_VALOR = '–';
+export const SIN_VALOR = 'Sin dato';
 
 // ── Indicadores ────────────────────────────────────────────────────────────
 
@@ -96,12 +97,20 @@ export interface TablaTexto {
   color?: (fila: number, col: number) => string | undefined;
   /** Columnas con números de contrato: se parten en "-" o "/", nunca a media clave. */
   codigos?: number[];
+  /**
+   * Columna que sólo se escribe en el primer renglón de cada grupo. Si el grupo
+   * sigue en otra página, el PDF la repite arriba con este texto.
+   */
+  grupo?: { col: number; texto: (fila: number) => string };
   /** Columna donde el PDF dibuja una barrita de avance (0–100). */
   barra?: { col: number; valores: number[] };
+  /** Pagos mensuales con semáforo: cada formato dibuja las cintas a su modo (columnas en COL_MENSUAL). */
+  semaforo?: (fila: number) => { estado: EstadoContrato; texto: string; avance: number | null; meses: EstadoMes[] };
 }
 
-const D = (n: number) => (Math.abs(n) < 0.005 ? SIN_VALOR : dinero(n));
-const I = (n: number) => (Math.abs(n) < 0.005 ? SIN_VALOR : importe(n));
+const D = dinero;
+/** En el desglose, lo que no se capturó va en blanco. */
+const V = (n: number) => (Math.abs(n) < 0.005 ? '' : dinero(n));
 const vigencia = (s: ServicioReporte) =>
   s.inicio || s.termino ? `${fechaCorta(s.inicio) || '¿?'} al ${fechaCorta(s.termino) || '¿?'}` : 'Sin fechas';
 const avanceTexto = (s: ServicioReporte) => (s.montoMaximo > 0 ? porcentaje(s.avance) : 'Sin monto máx.');
@@ -127,25 +136,38 @@ const tablaContratos = (r: ReportePagos): TablaTexto => ({
   color: (_f, c) => (c === 8 ? COLOR_SALDO : undefined),
 });
 
+/** Dónde está cada cosa en la tabla de pagos mensuales. */
+export const COL_MENSUAL = { estado: 2, mes0: 3, pagado: 15, saldo: 16 } as const;
+
 const tablaMensual = (r: ReportePagos, porServicio: boolean): TablaTexto => {
   const lista = porServicio ? r.serviciosPorPagado : r.servicios;
   return {
-    titulo: porServicio ? 'Pagos mensuales por servicio' : 'Pagos mensuales por contrato',
-    descripcion: `Pago neto de cada mes en pesos (Preventivos + Correctivos − Nota de crédito).${porServicio ? ' Mismo orden que el resumen.' : ''}`,
-    encabezados: [porServicio ? '#' : 'ID', porServicio ? 'Servicio' : 'No. de contrato', ...MESES_CORTOS, 'Total pagado'],
+    titulo: 'Pagos mensuales por servicio',
+    descripcion: `Pago neto de cada mes en pesos (Preventivos + Correctivos − Nota de crédito).${porServicio ? ' Mismo orden que el resumen.' : ''} ${conteoSemaforo(lista)}.`,
+    encabezados: [porServicio ? '#' : 'ID', 'Servicio', 'Estado', ...MESES_CORTOS, 'Pagado del monto máximo', 'Saldo restante'],
     // Pesos pensados en milímetros de la hoja carta horizontal: cada mes
     // cabe un importe de ocho cifras sin partirse.
-    anchos: [5.5, 40, ...MESES_CORTOS.map(() => 16), 18.5],
-    alinear: ['center', 'left', ...MESES_CORTOS.map(() => 'right' as const), 'right'],
+    // Lo pagado va junto a su monto máximo: con un solo pago, el total se veía
+    // igual que el mes y parecía que el contrato ya estaba completo.
+    anchos: [5, 28.6, 21, ...MESES_CORTOS.map(() => 14), 17.6, 15.2],
+    alinear: ['center', 'left', 'left', ...MESES_CORTOS.map(() => 'right' as const), 'right', 'right'],
     filas: lista.map((s, i) => [
       porServicio ? String(i + 1) : s.id,
-      porServicio ? s.servicio : (s.contrato || SIN_VALOR),
-      ...s.meses.map((m) => I(m.pago)),
-      I(s.pagado),
+      s.servicio,
+      s.semaforo.estado === 'liquidado' || s.montoMaximo <= 0 ? s.semaforo.texto : `${s.semaforo.texto}\n${porcentaje(s.avance)} pagado`,
+      ...s.meses.map((m) => (m.estado === 'pagado' ? importe(m.pago) : TEXTO_MES[m.estado])),
+      s.montoMaximo > 0 ? `${importe(s.pagado)}\nde ${importe(s.montoMaximo)}` : importe(s.pagado),
+      s.montoMaximo > 0 ? importe(s.saldo) : 'Sin monto máx.',
     ]),
-    total: ['', 'Total', ...r.porMes.map((m) => I(m.pago)), I(r.totales.pagado)],
+    total: ['', 'Total', `${porcentaje(r.totales.avance)} pagado`, ...r.porMes.map((m) => importe(m.pago)),
+      `${importe(r.totales.pagado)}\nde ${importe(r.totales.montoMaximo)}`, importe(sumar(r.servicios.map((s) => s.saldo)))],
     letra: 5.5,
-    codigos: porServicio ? [] : [1],
+    color: (f, c) => (c === COL_MENSUAL.saldo ? (lista[f].semaforo.estado === 'liquidado' ? COLOR_OK : COLOR_SALDO) : undefined),
+    semaforo: (f) => ({
+      ...lista[f].semaforo,
+      avance: lista[f].montoMaximo > 0 ? lista[f].avance : null,
+      meses: lista[f].meses.map((m) => m.estado),
+    }),
   };
 };
 
@@ -156,9 +178,9 @@ const tablaTotalesMes = (r: ReportePagos): TablaTexto => ({
   anchos: [10, 13, 13, 12, 13, 13, 14, 8, 8],
   alinear: ['left', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'center'],
   filas: r.porMes.map((m) => [
-    m.mes, D(m.preventivos), D(m.correctivos), m.notaCredito ? `-${dinero(m.notaCredito)}` : SIN_VALOR, D(m.sinDesglose),
-    D(m.pago), D(m.acumulado), r.totales.montoMaximo > 0 && m.pago > 0 ? porcentaje((m.acumulado / r.totales.montoMaximo) * 100) : SIN_VALOR,
-    m.serviciosConPago ? String(m.serviciosConPago) : SIN_VALOR,
+    m.mes, D(m.preventivos), D(m.correctivos), m.notaCredito ? `-${dinero(m.notaCredito)}` : D(0), D(m.sinDesglose),
+    D(m.pago), D(m.acumulado), r.totales.montoMaximo > 0 && m.pago > 0 ? porcentaje((m.acumulado / r.totales.montoMaximo) * 100) : '',
+    String(m.serviciosConPago),
   ]),
   total: ['Total', dinero(r.totales.preventivos), dinero(r.totales.correctivos), `-${dinero(r.totales.notasCredito)}`,
     dinero(sumar(r.porMes.map((m) => m.sinDesglose))), dinero(r.totales.pagado), dinero(r.totales.pagado), porcentaje(r.totales.avance), ''],
@@ -172,23 +194,23 @@ export const renglonesDesglose = (r: ReportePagos) => r.servicios.flatMap((s) =>
     .filter((m) => m.pago !== 0 || m.conDesglose || m.observacion || m.complemento !== null)
     .map((m) => ({ s, m })));
 
-const siNo = (v: boolean | null) => (v === null ? SIN_VALOR : v ? 'Sí' : 'No');
+const siNo = (v: boolean | null) => (v === null ? '' : v ? 'Sí' : 'No');
 
 const tablaDesglose = (r: ReportePagos): TablaTexto => {
   const renglones = renglonesDesglose(r);
   return {
-    titulo: 'Desglose mensual por contrato',
+    titulo: 'Desglose mensual por servicio',
     descripcion: `${renglones.length} meses con pagos o capturas. Cuando un mes no tiene desglose, el pago es el importe registrado en el mes.`,
-    encabezados: ['ID', 'No. de contrato', 'Mes', 'Preventivos', 'Correctivos', 'Nota de crédito', 'Pago del mes', 'Origen', 'Complemento de pago', 'Observación del mes'],
-    anchos: [3.5, 15, 7.5, 10.5, 10.5, 9.5, 10.5, 8, 7, 18],
+    encabezados: ['ID', 'Servicio', 'Mes', 'Preventivos', 'Correctivos', 'Nota de crédito', 'Pago del mes', 'Origen', 'Complemento de pago', 'Observación del mes'],
+    anchos: [3.5, 23, 7.5, 10, 10, 9, 10, 8, 7, 12],
     alinear: ['center', 'left', 'left', 'right', 'right', 'right', 'right', 'center', 'center', 'left'],
-    filas: renglones.map(({ s, m }) => [
-      s.id, s.contrato || SIN_VALOR, m.mes, D(m.preventivos), D(m.correctivos), m.notaCredito ? `-${dinero(m.notaCredito)}` : SIN_VALOR,
+    filas: renglones.map(({ s, m }, i) => [
+      s.id, renglones[i - 1]?.s === s ? '' : s.servicio, m.mes, V(m.preventivos), V(m.correctivos), m.notaCredito ? `-${dinero(m.notaCredito)}` : '',
       D(m.pago), m.conDesglose ? 'Desglose' : 'Importe del mes', siNo(m.complemento), m.observacion || '',
     ]),
     total: ['', 'Total', '', dinero(r.totales.preventivos), dinero(r.totales.correctivos), `-${dinero(r.totales.notasCredito)}`, dinero(r.totales.pagado), '', '', ''],
     letra: 6.3,
-    codigos: [1],
+    grupo: { col: 1, texto: (f) => renglones[f].s.servicio },
     color: (_f, c) => (c === 5 ? COLOR_NOTA : undefined),
   };
 };
@@ -232,12 +254,11 @@ const tablaObservaciones = (r: ReportePagos): TablaTexto | null => {
   return {
     titulo: 'Observaciones registradas',
     descripcion: 'Notas capturadas en la tabla de Pagos, tal como están en el sistema.',
-    encabezados: ['ID', 'No. de contrato', 'Mes', 'Observación'],
-    anchos: [4, 18, 9, 69],
+    encabezados: ['ID', 'Servicio', 'Mes', 'Observación'],
+    anchos: [4, 32, 9, 55],
     alinear: ['center', 'left', 'left', 'left'],
-    filas: obs.map((o) => [o.servicio.id, o.servicio.contrato || SIN_VALOR, o.mes, o.texto]),
+    filas: obs.map((o) => [o.servicio.id, o.servicio.servicio, o.mes, o.texto]),
     letra: 7,
-    codigos: [1],
   };
 };
 

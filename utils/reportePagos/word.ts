@@ -9,9 +9,10 @@ import {
 import { fechaHora } from './datos';
 import { graficaMedidor, type Grafica } from './graficas';
 import {
-  INSTITUCION, FUENTE_DATOS, SIN_VALOR, indicadores, secciones, subtituloReporte, tituloReporte,
+  COL_MENSUAL, INSTITUCION, FUENTE_DATOS, SIN_VALOR, indicadores, secciones, subtituloReporte, tituloReporte,
   type EntradaFormato, type GraficaConTitulo, type TablaTexto,
 } from './comun';
+import { LEYENDA, TONO_CONTRATO, TONO_MES, tramosDelAnio } from './semaforo';
 
 const FUENTE = 'Arial';
 // Carta horizontal, márgenes de 0.5": 10" útiles, casi lo mismo que el PDF.
@@ -64,6 +65,15 @@ const tituloSeccion = (titulo: string, descripcion?: string, saltoAntes = false)
 
 const ALINEAR = { left: AlignmentType.LEFT, center: AlignmentType.CENTER, right: AlignmentType.RIGHT } as const;
 
+/** Los colores del semáforo con su significado, en un renglón. */
+const leyendaSemaforo = () => parrafo(LEYENDA.flatMap(({ estado, muestra, texto }) => [
+  new TextRun({
+    text: `\u00A0${estado === 'liquidado' ? '✓ ' : ''}${muestra}\u00A0`, font: FUENTE, size: 12, bold: true, color: TONO_MES[estado].tinta,
+    shading: { type: ShadingType.CLEAR, color: 'auto', fill: TONO_MES[estado].fondo },
+  }),
+  run(` ${texto}     `, { tam: 6.5 }),
+]), { despues: 100, conSiguiente: true });
+
 const tabla = (tb: TablaTexto, anchoTwip = UTIL_TWIP, sePuedeJuntar = true) => {
   const suma = tb.anchos.reduce((a, b) => a + b, 0);
   const anchos = tb.anchos.map((a) => Math.floor((a / suma) * anchoTwip));
@@ -72,28 +82,74 @@ const tabla = (tb: TablaTexto, anchoTwip = UTIL_TWIP, sePuedeJuntar = true) => {
   const margenes = { top: 45, bottom: 45, left: lateral, right: lateral };
   // Una tabla corta no se parte entre páginas: cada renglón "se queda con el siguiente".
   const juntar = sePuedeJuntar && tb.filas.length <= 15;
-  const celda = (texto: string, i: number, o: { fondo?: string; color?: string; negrita?: boolean; bordeArriba?: IBorderOptions; ultima?: boolean } = {}) => new TableCell({
-    width: { size: anchos[i], type: WidthType.DXA },
+  const celda = (texto: string, i: number, o: { fondo?: string; color?: string; negrita?: boolean; centrar?: boolean; columnas?: number; hijos?: Paragraph[]; bordes?: IBorderOptions; bordeArriba?: IBorderOptions; ultima?: boolean } = {}) => new TableCell({
+    width: { size: anchos.slice(i, i + (o.columnas ?? 1)).reduce((a, b) => a + b, 0), type: WidthType.DXA },
+    columnSpan: o.columnas,
     margins: margenes,
     verticalAlign: VerticalAlign.CENTER,
     shading: o.fondo ? { type: ShadingType.CLEAR, color: 'auto', fill: o.fondo } : undefined,
-    borders: { top: o.bordeArriba ?? NADA, left: NADA, right: NADA, bottom: linea() },
-    children: String(texto).split('\n').map((l) => parrafo([run(l, { tam: tb.letra, negrita: o.negrita, color: o.color })], { alinear: ALINEAR[tb.alinear[i]], conSiguiente: juntar && !o.ultima })),
+    borders: o.bordes
+      ? { top: o.bordes, left: o.bordes, right: o.bordes, bottom: o.bordes }
+      : { top: o.bordeArriba ?? NADA, left: NADA, right: NADA, bottom: linea() },
+    children: o.hijos ?? String(texto).split('\n').map((l) => parrafo([run(l, { tam: tb.letra, negrita: o.negrita, color: o.color })], { alinear: ALINEAR[o.centrar ? 'center' : tb.alinear[i]], conSiguiente: juntar && !o.ultima })),
   });
+
+  /** Un renglón de pagos mensuales: luz de estado, meses iguales unidos y pagado/máximo. */
+  const celdasMensual = (f: string[], n: number, ultima: boolean) => {
+    const s = tb.semaforo!(n);
+    const luz = TONO_CONTRATO[s.estado];
+    const sigue = juntar && !ultima;
+    const hueco = linea(C.blanco, 24);
+    return [
+      celda(f[0], 0, { ultima }),
+      celda(f[1], 1, { color: C.tinta, ultima }),
+      celda('', COL_MENSUAL.estado, {
+        ultima,
+        hijos: [
+          parrafo([run('● ', { tam: tb.letra + 1, color: luz.fondo }), run(s.texto, { tam: tb.letra, negrita: true, color: luz.tinta })], { conSiguiente: sigue }),
+          ...(s.avance !== null && s.estado !== 'liquidado'
+            ? [parrafo([run(f[COL_MENSUAL.estado].split('\n')[1] ?? '', { tam: tb.letra, color: C.secundaria })], { conSiguiente: sigue })]
+            : []),
+        ],
+      }),
+      ...tramosDelAnio(s.meses).map((tr) => celda(
+        tr.estado === 'pagado' ? f[COL_MENSUAL.mes0 + tr.desde] : `${tr.estado === 'liquidado' ? '✓ ' : ''}${tr.texto}`,
+        COL_MENSUAL.mes0 + tr.desde,
+        {
+          columnas: tr.meses, fondo: TONO_MES[tr.estado].fondo, color: TONO_MES[tr.estado].tinta, ultima,
+          negrita: tr.estado === 'sinPago' || tr.estado === 'pendiente' || tr.estado === 'liquidado',
+          centrar: tr.estado !== 'pagado', bordes: hueco,
+        },
+      )),
+      celda('', COL_MENSUAL.pagado, {
+        ultima,
+        hijos: f[COL_MENSUAL.pagado].split('\n').map((l, k) => parrafo(
+          [run(l, { tam: k ? tb.letra - 0.5 : tb.letra, negrita: !k, color: k ? C.secundaria : C.tinta })],
+          { alinear: AlignmentType.RIGHT, conSiguiente: sigue },
+        )),
+      }),
+      celda(f[COL_MENSUAL.saldo], COL_MENSUAL.saldo, { color: tb.color?.(n, COL_MENSUAL.saldo), ultima }),
+    ];
+  };
 
   const filas = [
     new TableRow({
       tableHeader: true,
       cantSplit: true,
-      children: tb.encabezados.map((h, i) => celda(h, i, { fondo: C.marca, color: C.blanco, negrita: true })),
+      children: tb.encabezados.map((h, i) => celda(h, i, {
+        fondo: C.marca, color: C.blanco, negrita: true,
+        centrar: !!tb.semaforo && i >= COL_MENSUAL.mes0 && i < COL_MENSUAL.pagado,
+      })),
     }),
     ...tb.filas.map((f, n) => new TableRow({
       cantSplit: true,
-      children: f.map((v, i) => celda(v, i, {
-        fondo: n % 2 ? C.cebra : undefined,
-        color: v === SIN_VALOR ? undefined : tb.color?.(n, i),
-        ultima: !tb.total && n === tb.filas.length - 1,
-      })),
+      children: tb.semaforo
+        ? celdasMensual(f, n, !tb.total && n === tb.filas.length - 1)
+        : f.map((v, i) => celda(v, i, {
+          fondo: n % 2 ? C.cebra : undefined,
+          color: v === SIN_VALOR ? undefined : tb.color?.(n, i),
+          ultima: !tb.total && n === tb.filas.length - 1,
+        })),
     })),
     ...(tb.total ? [new TableRow({
       cantSplit: true,
@@ -198,7 +254,7 @@ export const generarWord = async (e: EntradaFormato): Promise<Blob> => {
         { ancho, hijos: [parrafo([run(s.tabla.titulo, { tam: 9.5, negrita: true, color: C.tinta })], { despues: 120 }), tabla(s.tabla, ancho - 140, false), new Paragraph('')] },
       ]));
     } else if (s.tipo === 'tabla') {
-      cuerpo.push(...tituloSeccion(s.tabla.titulo, s.tabla.descripcion, s.nuevaPagina), tabla(s.tabla));
+      cuerpo.push(...tituloSeccion(s.tabla.titulo, s.tabla.descripcion, s.nuevaPagina), ...(s.tabla.semaforo ? [leyendaSemaforo()] : []), tabla(s.tabla));
     } else {
       cuerpo.push(...tituloSeccion(s.titulo));
       s.parrafos.forEach((p) => cuerpo.push(new Paragraph({
