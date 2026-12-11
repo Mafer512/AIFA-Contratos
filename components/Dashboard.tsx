@@ -52,6 +52,7 @@ import {
   limpiarContratoExtra, contratosExtraDe, terminoConExtras, tienePagos, pagadoDe, tituloContrato, FECHAS_CONTRATO_EXTRA,
   type ContratoExtra, type PagoMesExtra, type CambiosContratos,
 } from '../utils/contratosExtra';
+import { limpiarConvocatoria, convocatoriasDe, tituloConvocatoria, FECHAS_CONVOCATORIA, type Convocatoria } from '../utils/convocatorias';
 import SelectorPermisos, { type Permisos } from './PermisosVistas';
 import { puedeVer, primeraVista, destinoDeVista, vistaActual, resumenModulos, normalizarModulos, GRUPOS_VISTAS } from '../utils/vistas';
 import { estadoServicio, duracionesTipicas, valoresPrevios, INDICE_ADJUDICADO } from '../utils/avanceFase';
@@ -1725,6 +1726,41 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
     })();
     return () => { vivo = false; };
   }, [activeTab, activeAnioView]);
+  // ── Convocatorias anteriores 2027 ──
+  const [convocatorias, setConvocatorias] = useState<Convocatoria[]>([]);
+  // null: cargando; false: falta la tabla (migración 20261211000000).
+  const [convocatoriasDisponible, setConvocatoriasDisponible] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (activeTab !== '2027') return;
+    let vivo = true;
+    void supabase.from('convocatorias_2027').select('*').then(({ data, error }) => {
+      if (!vivo) return;
+      if (error) {
+        console.error('Convocatorias 2027:', error);
+        setConvocatoriasDisponible(false);
+        return;
+      }
+      setConvocatorias((data ?? []).map(limpiarConvocatoria));
+      setConvocatoriasDisponible(true);
+    });
+    return () => { vivo = false; };
+  }, [activeTab, activeAnioView]);
+  const guardarConvocatoria = async (c: Convocatoria): Promise<string | null> => {
+    if (!canManageRecords) return 'Tu perfil es de solo lectura.';
+    const { data, error } = await supabase.from('convocatorias_2027').upsert([c], { onConflict: 'id' }).select();
+    if (error) {
+      return error.code === '23505'
+        ? `Alguien más ya guardó la ${tituloConvocatoria(c.numero)} de este servicio. Cierra la ficha y vuelve a abrirla.`
+        : error.code === '42501'
+          ? 'No se guardó: este servicio es de otro responsable, o tu perfil no puede capturar.'
+          : `No se pudo guardar la convocatoria: ${error.message ?? 'error desconocido'}`;
+    }
+    if (!data?.length) return 'No se guardó: este servicio es de otro responsable, o tu perfil no puede capturar.';
+    const guardada = limpiarConvocatoria(data[0]);
+    setConvocatorias((prev) => [...prev.filter((x) => x.id !== guardada.id), guardada]);
+    void logChange({ table: 'convocatorias_2027', action: 'INSERT', recordId: guardada.id, before: null, after: guardada as unknown as Record<string, any> });
+    return null;
+  };
   const [showGanttLegend, setShowGanttLegend] = useState(false);
   const [ganttTooltip, setGanttTooltip] = useState<{ x: number; y: number; service: string; gerencia: string; phaseName: string; area: 'DO' | 'DA'; start: Date; end: Date; days: number; phaseIdx: number } | null>(null);
   const [activePagos2026View, setActivePagos2026View] = useState<'tabla' | 'resumen'>('tabla');
@@ -9234,6 +9270,20 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
             resource: { ...datos, color: colorFase(col) ?? colorRubro(col), serviceName, type: label },
           });
         });
+        // Las convocatorias anteriores también quedan en el calendario.
+        convocatoriasDe(Number(row.ID), convocatorias).forEach((cv) => {
+          FECHAS_CONVOCATORIA.forEach(({ col, campo, etiqueta }) => {
+            const date = parseFechaFlexible(cv[campo]);
+            if (!date) return;
+            events.push({
+              title: `${etiqueta} (${tituloConvocatoria(cv.numero)}): ${serviceName}`,
+              start: date,
+              end: date,
+              allDay: true,
+              resource: { ...datos, color: '#94A3B8', serviceName, type: `${etiqueta} · ${tituloConvocatoria(cv.numero)}` },
+            });
+          });
+        });
         contratosExtraDe(Number(row.ID), contratosExtra).forEach((c, i) => {
           const nombreContrato = `${serviceName} (${tituloContrato(i)})`;
           FECHAS_CONTRATO_EXTRA.forEach(({ campo, etiqueta, columna }) => {
@@ -9289,7 +9339,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
 
     return events;
   }, [
-    estatusAnioData, estatus2026ServiceNameFieldSummary, anioActivo, contratosExtra,
+    estatusAnioData, estatus2026ServiceNameFieldSummary, anioActivo, contratosExtra, convocatorias,
     estatus2026EstatusColumnField, estatus2026GerenciaFieldSummary, colorDeEstatus,
   ]);
   // ── END CALENDAR EVENTS ESTATUS_2026 ──────────────────────────────────────
@@ -11779,6 +11829,11 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
       pagado: (id: string) => pagadoDe(id, pagosExtra),
       puedeQuitar: puedeQuitarContratoExtra,
       onGuardar: guardarContratosExtra,
+    },
+    convocatorias: {
+      todas: convocatorias,
+      disponibles: convocatoriasDisponible,
+      onGuardar: guardarConvocatoria,
     },
   } : undefined;
 

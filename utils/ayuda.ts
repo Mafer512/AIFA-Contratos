@@ -260,6 +260,26 @@ export const TEMAS: Tema[] = [
         claves: 'otro contrato segundo contrato varios contratos mas de un contrato adicional extra agregar mismo servicio adquisicion',
       },
       {
+        id: 'mis.convocatoria',
+        pregunta: '¿Qué hago si la convocatoria se declara desierta y hay que lanzar otra?',
+        resumen: 'En 2027 se registra una nueva convocatoria en la misma ficha, sin perder las fechas de la anterior.',
+        pasos: [
+          'En **Mis servicios 2027** pulsa **Editar** en su tarjeta y baja a **Procedimiento de contratación**.',
+          'Pulsa **Nueva convocatoria** y elige por qué termina la actual (desierta, cancelada…).',
+          'Los datos de la actual pasan a **Convocatorias anteriores** y los campos quedan en blanco. Llena los de la nueva.',
+          'Pulsa **Guardar cambios**. Antes de guardar puedes regresar todo con **Deshacer**.',
+        ],
+        puntos: [
+          'El tipo de procedimiento se conserva; el número y las fechas se capturan de nuevo.',
+          'Las fechas de las convocatorias anteriores siguen en el calendario de **Seguimiento**, marcadas como 1ª, 2ª…',
+          'El historial no se borra. Si algo quedó mal ahí, pide a un administrador que lo corrija.',
+        ],
+        requiere: 'captura',
+        vistas: ['2027.mis'],
+        ir: { vista: '2027.mis', etiqueta: 'Ir a Mis servicios 2027' },
+        claves: 'nueva convocatoria desierta cancelada segunda convocatoria otra licitacion repetir procedimiento historial fechas anteriores',
+      },
+      {
         id: 'mis.avanzar',
         pregunta: '¿Cómo avanzo un servicio a la siguiente fase?',
         resumen: 'Desde su tarjeta, con un solo botón: registras cuándo terminó la fase actual y el sistema llena las fechas y el estatus.',

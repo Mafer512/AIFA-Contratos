@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X, Loader2, CheckCircle2, Briefcase, CircleDollarSign, Gavel, FileSignature, CalendarRange, StickyNote,
-  Package, Wrench, ChevronDown, AlertTriangle, Info, Plus, Trash2, HelpCircle,
+  Package, Wrench, ChevronDown, AlertTriangle, Info, Plus, Trash2, HelpCircle, History, Undo2,
 } from 'lucide-react';
 import { FASES } from '../utils/avanceFase';
 import {
@@ -14,6 +14,10 @@ import {
   type BorradorContrato, type CambiosContratos, type ContratoExtra,
 } from '../utils/contratosExtra';
 import { formatoMoneda } from '../utils/pagos2027';
+import {
+  CAMPOS_CONVOCATORIA, MOTIVOS, SE_CONSERVA, archivarConvocatoria, fechaCorta, hayConvocatoria, tituloConvocatoria,
+  type Convocatoria,
+} from '../utils/convocatorias';
 
 // Ficha para dar de alta o editar un servicio (o adquisición) de 2027 sin
 // tocar la tabla: cada dato en su campo, con el tipo que le toca (fecha,
@@ -47,8 +51,12 @@ interface Props {
   pagadoContrato?: (id: string) => number;
   /** Con pagos registrados, sólo un administrador puede quitar un contrato. */
   puedeQuitarContrato?: (id: string) => boolean;
+  /** Convocatorias anteriores del servicio (la 1ª, la 2ª…). */
+  convocatorias?: Convocatoria[];
+  /** null: cargando; false: falta la tabla (migración 20261211000000). */
+  convocatoriasDisponibles?: boolean | null;
   /** Guarda. Devuelve el mensaje de error, o null si salió bien. */
-  onGuardar: (datos: Record<string, any>, contratos: CambiosContratos | null) => Promise<string | null>;
+  onGuardar: (datos: Record<string, any>, contratos: CambiosContratos | null, convocatoria: Convocatoria | null) => Promise<string | null>;
 }
 
 /** De dónde lee y a dónde escribe un campo: el servicio o un contrato adicional. */
@@ -87,7 +95,7 @@ const moneda = (t: string) => {
 const FormularioServicio2027: React.FC<Props> = ({
   modo, row = {}, anio, columnas, tipoInicial, responsableInicial, responsables, responsableFijo,
   sugerencias, folioSiguiente, renderEstatus, contratosExtra = [], contratosDisponibles = null, pagadoContrato, puedeQuitarContrato,
-  onCerrar, onAyuda, onGuardar,
+  convocatorias = [], convocatoriasDisponibles = null, onCerrar, onAyuda, onGuardar,
 }) => {
   const campos = useMemo(() => camposDisponibles(columnas), [columnas]);
   const faltantes = useMemo(() => columnasFaltantes(columnas), [columnas]);
@@ -118,9 +126,17 @@ const FormularioServicio2027: React.FC<Props> = ({
   }, [contratosDisponibles]);
   const cambiosExtras = useMemo(() => cambiosContratos(extrasInicial, extras), [extrasInicial, extras]);
 
+  // ── Nueva convocatoria ──
+  // La vigente pasa al historial al guardar; mientras, se puede deshacer.
+  const [nuevaConv, setNuevaConv] = useState<{ convocatoria: Convocatoria; antes: ValoresFicha } | null>(null);
+  const [pidiendoMotivo, setPidiendoMotivo] = useState(false);
+  const [motivo, setMotivo] = useState('');
+  const historial = nuevaConv ? [...convocatorias, nuevaConv.convocatoria] : convocatorias;
+  const numeroVigente = historial.length + 1;
+
   const sucio = useMemo(
-    () => Object.keys(cambiosFicha(campos, inicial, valores, columnas)).length > 0 || !sinCambiosContratos(cambiosExtras),
-    [campos, inicial, valores, columnas, cambiosExtras],
+    () => Object.keys(cambiosFicha(campos, inicial, valores, columnas)).length > 0 || !sinCambiosContratos(cambiosExtras) || !!nuevaConv,
+    [campos, inicial, valores, columnas, cambiosExtras, nuevaConv],
   );
 
   const cerrar = () => {
@@ -171,6 +187,26 @@ const FormularioServicio2027: React.FC<Props> = ({
     setErrorGeneral(null);
   };
 
+  const abrirConvocatoria = () => {
+    const { convocatoria, valores: siguientes } = archivarConvocatoria(valores, {
+      id: crypto.randomUUID(), servicioId: Number(row.ID), numero: numeroVigente, motivo,
+    });
+    setNuevaConv({ convocatoria, antes: valores });
+    setValores(siguientes);
+    setPidiendoMotivo(false);
+    setMotivo('');
+    setErrores((p) => Object.fromEntries(Object.entries(p).filter(([k]) => !CAMPOS_CONVOCATORIA.some((c) => c.col === k))));
+    setErrorGeneral(null);
+    requestAnimationFrame(() => document.getElementById('f27-convocatoria-vigente')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  };
+  const deshacerConvocatoria = () => {
+    if (!nuevaConv) return;
+    // Regresa lo que tenía la convocatoria; lo demás que se haya escrito se queda.
+    const devueltos = Object.fromEntries(CAMPOS_CONVOCATORIA.filter((c) => c.col in nuevaConv.antes).map((c) => [c.col, nuevaConv.antes[c.col]]));
+    setValores((p) => ({ ...p, ...devueltos }));
+    setNuevaConv(null);
+  };
+
   const tipo = (valores['Tipo de contratación'] as TipoContratacion) || tipoInicial || 'Servicio';
   const general = estatusGeneral(valores['Estatus']);
   const fechasCronograma = campos.filter((c) => c.seccion === 'cronograma');
@@ -188,10 +224,10 @@ const FormularioServicio2027: React.FC<Props> = ({
     }
     const datos = modo === 'nuevo' ? registroNuevo(campos, valores, columnas) : cambiosFicha(campos, inicial, valores, columnas);
     const contratos = sinCambiosContratos(cambiosExtras) ? null : cambiosExtras;
-    if (modo === 'editar' && !Object.keys(datos).length && !contratos) { onCerrar(); return; }
+    if (modo === 'editar' && !Object.keys(datos).length && !contratos && !nuevaConv) { onCerrar(); return; }
     setGuardando(true);
     setErrorGeneral(null);
-    const err = await onGuardar(datos, contratos);
+    const err = await onGuardar(datos, contratos, nuevaConv?.convocatoria ?? null);
     setGuardando(false);
     if (err) { setErrorGeneral(err); return; }
     onCerrar();
@@ -385,6 +421,112 @@ const FormularioServicio2027: React.FC<Props> = ({
     </div>
   );
 
+  /** Lo que se capturó de una convocatoria anterior, en renglones cortos. */
+  const tarjetaConvocatoria = (c: Convocatoria, pendiente: boolean) => {
+    const datos = CAMPOS_CONVOCATORIA
+      .map((x) => ({ etiqueta: x.etiqueta, valor: x.fecha ? fechaCorta(c[x.campo]) : (c[x.campo] ?? '') }))
+      .filter((x) => x.valor);
+    return (
+      <li key={c.id} className={`rounded-2xl border p-3.5 ${pendiente ? 'border-amber-300 bg-amber-50/60' : 'border-slate-200 bg-slate-50/70'}`}>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-bold text-slate-800">{tituloConvocatoria(c.numero)}</span>
+          {c.motivo && <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 ring-1 ring-slate-200">{c.motivo}</span>}
+          {pendiente && (
+            <>
+              <span className="text-[11px] font-semibold text-amber-700">Pasa al historial al pulsar "Guardar cambios"</span>
+              <button type="button" onClick={deshacerConvocatoria} className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-slate-600 hover:bg-white">
+                <Undo2 className="h-3.5 w-3.5" /> Deshacer
+              </button>
+            </>
+          )}
+        </div>
+        {datos.length > 0 && (
+          <dl className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1">
+            {datos.map((d) => (
+              <div key={d.etiqueta} className="flex gap-1.5 text-xs min-w-0">
+                <dt className="text-slate-500 flex-shrink-0">{d.etiqueta}:</dt>
+                <dd className="font-semibold text-slate-700 min-w-0 break-all">{d.valor}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </li>
+    );
+  };
+
+  /** Arriba de la sección: las convocatorias anteriores. */
+  const historialConvocatorias = () => historial.length > 0 && (
+    <div className="mb-4">
+      <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
+        <History className="h-3.5 w-3.5" /> Convocatorias anteriores
+      </p>
+      <ol className="space-y-2">
+        {convocatorias.map((c) => tarjetaConvocatoria(c, false))}
+        {nuevaConv && tarjetaConvocatoria(nuevaConv.convocatoria, true)}
+      </ol>
+    </div>
+  );
+
+  /** Abajo de la sección: el botón, y al pulsarlo, por qué termina la vigente. */
+  const botonConvocatoria = () => {
+    if (modo === 'nuevo') return null;
+    if (convocatoriasDisponibles === false) {
+      return (
+        <p className="mt-3 flex items-start gap-1.5 text-[11px] text-slate-400">
+          <Info className="h-3.5 w-3.5 flex-shrink-0 mt-px" />
+          Para registrar otra convocatoria falta activarlo en la base de datos (migración 20261211000000).
+        </p>
+      );
+    }
+    if (nuevaConv) return null;
+    if (pidiendoMotivo) {
+      return (
+        <div role="group" aria-label="Nueva convocatoria" className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4">
+          <p className="text-sm font-bold text-slate-800">¿Por qué termina la {tituloConvocatoria(numeroVigente)}?</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {MOTIVOS.map((m) => (
+              <button key={m} type="button" aria-pressed={motivo === m} onClick={() => setMotivo(motivo === m ? '' : m)}
+                className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${motivo === m ? 'border-[#0F4C3A] bg-[#0F4C3A] text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}>
+                {m}
+              </button>
+            ))}
+          </div>
+          <input
+            aria-label="Motivo"
+            value={(MOTIVOS as readonly string[]).includes(motivo) ? '' : motivo}
+            onChange={(e) => setMotivo(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); abrirConvocatoria(); } }}
+            placeholder="Otro motivo (opcional)"
+            maxLength={200}
+            className={`${campoCls} border-slate-200 mt-2`}
+          />
+          <p className="mt-2 text-[11px] text-slate-500">
+            Sus datos y fechas pasan al historial y los campos quedan en blanco para la {tituloConvocatoria(numeroVigente + 1)}.
+            El tipo de procedimiento se conserva. Si cambia la fase, ajusta el Estatus.
+          </p>
+          <div className="mt-3 flex flex-wrap justify-end gap-2">
+            <button type="button" onClick={() => { setPidiendoMotivo(false); setMotivo(''); }} className="px-3 py-2 text-xs font-semibold text-slate-500 hover:text-slate-700">Cancelar</button>
+            <button type="button" onClick={abrirConvocatoria} className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F4C3A] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#0d3f30]">
+              <Plus className="h-3.5 w-3.5" /> Abrir la {tituloConvocatoria(numeroVigente + 1)}
+            </button>
+          </div>
+        </div>
+      );
+    }
+    const vacia = !hayConvocatoria(valores);
+    return (
+      <div className="mt-3 flex flex-wrap items-center justify-end gap-x-3 gap-y-1.5">
+        <span className="text-[11px] text-slate-400">
+          {vacia ? 'Primero captura los datos de la convocatoria actual.' : '¿Se declaró desierta o se canceló? Lanza otra sin perder estas fechas.'}
+        </span>
+        <button type="button" onClick={() => setPidiendoMotivo(true)} disabled={vacia || !convocatoriasDisponibles}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F4C3A] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#0d3f30] disabled:opacity-40">
+          <Plus className="h-3.5 w-3.5" /> Nueva convocatoria
+        </button>
+      </div>
+    );
+  };
+
   const titulo = modo === 'nuevo'
     ? (tipo === 'Adquisición' ? 'Nueva adquisición' : 'Nuevo servicio')
     : `Editar ${tipo === 'Adquisición' ? 'adquisición' : 'servicio'}`;
@@ -475,16 +617,21 @@ const FormularioServicio2027: React.FC<Props> = ({
             }
 
             return (
-              <section key={s.id}>
-                <h4 className="flex items-center gap-2 text-sm font-bold text-slate-800 mb-3">
+              <section key={s.id} id={s.id === 'procedimiento' ? 'f27-convocatoria-vigente' : undefined}>
+                <h4 className="flex flex-wrap items-center gap-2 text-sm font-bold text-slate-800 mb-3">
                   <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-50 text-[#0F4C3A]"><Icono className="h-4 w-4" /></span>
                   {s.id === 'contrato' && extras.length > 0 ? 'Contrato 1' : s.titulo}
+                  {s.id === 'procedimiento' && historial.length > 0 && (
+                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-800">{tituloConvocatoria(numeroVigente)} · vigente</span>
+                  )}
                 </h4>
+                {s.id === 'procedimiento' && historialConvocatorias()}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {resto.map(fila)}
                   {casillas.length > 0 && casillasDe(casillas, delServicio)}
                 </div>
                 {s.id === 'contrato' && contratosAdicionales()}
+                {s.id === 'procedimiento' && botonConvocatoria()}
               </section>
             );
           })}

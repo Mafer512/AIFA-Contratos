@@ -11,6 +11,7 @@ import {
 import { claveContrato } from '../utils/fichaServicio';
 import { numeroFolio, type TipoContratacion } from '../utils/servicio2027';
 import { contratosExtraDe, type CambiosContratos, type ContratoExtra } from '../utils/contratosExtra';
+import { convocatoriasDe, type Convocatoria } from '../utils/convocatorias';
 import { ANIOS_GUIA, type AnioGuia } from '../utils/guiaMisServicios';
 import FormularioServicio2027 from './FormularioServicio2027';
 import GuiaMisServicios, { type TemaGuia } from './GuiaMisServicios';
@@ -84,6 +85,13 @@ interface Props {
       pagado: (id: string) => number;
       puedeQuitar: (id: string) => boolean;
       onGuardar: (row: Record<string, any>, cambios: CambiosContratos) => Promise<string | null>;
+    };
+    /** Convocatorias anteriores (cuando una se declara desierta y se lanza otra). */
+    convocatorias: {
+      todas: Convocatoria[];
+      disponibles: boolean | null;
+      /** Guarda una en el historial. Devuelve el mensaje de error, o null. */
+      onGuardar: (c: Convocatoria) => Promise<string | null>;
     };
   };
   /** 2027: el calendario de seguimiento, en su propia pestaña. */
@@ -904,9 +912,11 @@ const MisServicios: React.FC<Props> = ({
           contratosDisponibles={captura.contratos.disponibles}
           pagadoContrato={captura.contratos.pagado}
           puedeQuitarContrato={captura.contratos.puedeQuitar}
+          convocatorias={creando ? [] : convocatoriasDe(Number(itemEdicion!.row.ID), captura.convocatorias.todas)}
+          convocatoriasDisponibles={captura.convocatorias.disponibles}
           onAyuda={() => abrirGuia('datos')}
           onCerrar={() => { setCreando(false); setEditando(null); altaPendiente.current = null; }}
-          onGuardar={async (datos, contratos) => {
+          onGuardar={async (datos, contratos, convocatoria) => {
             if (creando) {
               const previa = altaPendiente.current;
               let row = previa?.row;
@@ -933,6 +943,12 @@ const MisServicios: React.FC<Props> = ({
             const it = itemEdicion!;
             const hayDatos = Object.keys(datos).length > 0;
             const previos = valoresPrevios(it.row, datos);
+            // Primero el historial: si lo demás falla, al reintentar no se duplica
+            // (lleva su id) y los datos de la convocatoria no se pierden.
+            if (convocatoria) {
+              const err = await captura.convocatorias.onGuardar(convocatoria);
+              if (err) return err;
+            }
             if (hayDatos) {
               const err = await onAplicar(it.row, datos, 'Ficha editada');
               if (err) return err;
@@ -943,7 +959,10 @@ const MisServicios: React.FC<Props> = ({
             }
             // Deshacer sólo regresa lo del servicio; si se tocaron los otros
             // contratos no se ofrece, para no dejarlo a medias.
-            setUltimo({ key: it.key, nombre: it.nombre, previos: contratos ? null : previos, descripcion: contratos && !hayDatos ? 'Contratos actualizados' : 'Ficha actualizada' });
+            setUltimo({
+              key: it.key, nombre: it.nombre, previos: contratos || convocatoria ? null : previos,
+              descripcion: convocatoria ? `${convocatoria.numero}ª convocatoria guardada en el historial` : contratos && !hayDatos ? 'Contratos actualizados' : 'Ficha actualizada',
+            });
             return null;
           }}
         />
