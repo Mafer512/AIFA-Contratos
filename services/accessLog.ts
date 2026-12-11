@@ -59,8 +59,25 @@ const stopHeartbeat = () => {
   }
 };
 
+/**
+ * La sesión de Supabase se terminó sin pasar por "Cerrar sesión" (venció,
+ * se cerró en otra pestaña, le cambiaron la contraseña o lo dieron de baja).
+ * Sin sesión el latido llegaría como anónimo y la base lo rechaza con
+ * "permission denied for table access_logs": un error por minuto mientras la
+ * pestaña siga abierta. Se apaga y se olvida la fila, porque si vuelve a
+ * entrar es una sesión nueva.
+ */
+export const forgetAccessSession = (): void => {
+  stopHeartbeat();
+  currentSessionId = null;
+  writeStoredId(null);
+};
+
 const touch = async () => {
   if (!available || currentSessionId === null) return;
+  // Sólo con sesión: la consulta es local, no va a la red.
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) { forgetAccessSession(); return; }
   const { error } = await supabase
     .from('access_logs')
     .update({ last_seen_at: new Date().toISOString() })
@@ -68,6 +85,9 @@ const touch = async () => {
 
   if (error) {
     if (isMissingTable(error)) available = false;
+    // Sin permiso (sesión perdida a medio camino): insistir sólo llena la
+    // bitácora de errores de la base.
+    else if (error.code === '42501' || error.code === 'PGRST301' || /permission denied|JWT expired/i.test(error.message ?? '')) forgetAccessSession();
     // Un latido perdido no es grave: el siguiente corrige last_seen_at.
   }
 };

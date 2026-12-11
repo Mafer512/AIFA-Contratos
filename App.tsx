@@ -7,7 +7,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import { Screen, User, UserRole, BeforeInstallPromptEvent } from './types';
 import { supabase } from './services/supabaseClient';
 import { authLink, esFlujoRecovery, alDetectarRecovery, limpiarRecovery } from './services/authLink';
-import { startAccessSession, endAccessSession, touchAccessSession } from './services/accessLog';
+import { startAccessSession, endAccessSession, touchAccessSession, forgetAccessSession } from './services/accessLog';
 
 const INACTIVITY_TIMEOUT_MS  = 10 * 60 * 1000; // 10 min → auto logout
 const INACTIVITY_WARNING_MS  =  8 * 60 * 1000; //  8 min → show warning
@@ -280,6 +280,8 @@ const App: React.FC = () => {
     }
 
     if (!session) {
+      // Sin sesión no hay a quién registrarle el latido.
+      forgetAccessSession();
       setCurrentUser(null);
       setCurrentScreen(Screen.LOGIN);
       setLoading(false);
