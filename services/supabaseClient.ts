@@ -31,15 +31,7 @@ if (typeof window !== 'undefined') {
   (window as any).__aifaAuthLink = authLink;
 }
 
-// Segunda conexión: proyecto Supabase de AIFA-OPERACIONES.
-// Hacia allá se están migrando gradualmente las tablas del sistema; por ahora
-// solo se usa para leer paaas_2026, que vive en ese proyecto.
-const operacionesUrl = 'https://fgstncvuuhpgyzmjceyr.supabase.co';
-const operacionesAnonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZnc3RuY3Z1dWhwZ3l6bWpjZXlyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjU4NzQ0NDQsImV4cCI6MjA4MTQ1MDQ0NH0.YEDIKuWt5iKUEI0BAvidINUz0aZBvQM0h6XRJ-uslB8';
-
-export const supabaseOperaciones = createClient(operacionesUrl, operacionesAnonKey);
-
-// Tercera conexión: sólo para que un administrador dé de alta a otras personas.
+// Segunda conexión: sólo para que un administrador dé de alta a otras personas.
 //
 // supabase.auth.signUp() inicia sesión con la cuenta recién creada. Si se usara
 // el cliente principal, el administrador saldría de su propia sesión en cuanto

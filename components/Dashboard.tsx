@@ -62,7 +62,7 @@ import {
 } from '../utils/estatusOpciones';
 import { ORGANIGRAMA_BASE } from '../data/organigrama';
 import { RESPONSABLE_PROFILES_CON_ORGANIGRAMA } from '../data/responsables';
-import { supabase, supabaseOperaciones, supabaseSignUp } from '../services/supabaseClient';
+import { supabase, supabaseSignUp } from '../services/supabaseClient';
 import { subirFoto, eliminarFoto, prepararFoto, formatearPeso } from '../services/fotosResponsables';
 import { buscarPorNombre } from '../utils/coincidenciaNombres';
 import { urlRetorno } from '../services/authLink';
@@ -4009,9 +4009,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
   };
 
   const fetchPaaas2026Data = async () => {
-    // paaas_2026 vive en el proyecto Supabase de AIFA-OPERACIONES (segunda
-    // conexión), no en el de AIFA-Contratos.
-    const { data: paaasResults, error: paaasError } = await supabaseOperaciones
+    const { data: paaasResults, error: paaasError } = await supabase
       .from('paaas_2026')
       .select('*')
       .order('id', { ascending: true });
@@ -9935,9 +9933,8 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
 
   const handleEstatus2026CellEdit = (row: Record<string, any>, col: string, val: any) => handleGenericCellEdit(tablaEstatusAnio, row, col, val, setEstatusAnioData, estatusAnioData);
 
-  // paaas_2026 vive en el proyecto Supabase de AIFA-Operaciones (supabaseOperaciones),
-  // no en el de Contratos, así que no puede pasar por handleGenericCellEdit (que
-  // siempre escribe con el cliente `supabase` de este proyecto).
+  // No pasa por handleGenericCellEdit porque editar el valor total también
+  // recalcula T1–T4 de la partida o de su grupo.
   const PAAAS_NUMERIC_COLUMNS = new Set([
     'valor_total_estimado_compra', 'valor_estimado_compras_mipymes', 'cantidad',
     'unidad_medida', 'entidad_federativa', 't1', 't2', 't3', 't4',
@@ -10001,7 +9998,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
     }));
 
     try {
-      const { data: updatedRows, error } = await supabaseOperaciones
+      const { data: updatedRows, error } = await supabase
         .from('paaas_2026')
         .update(rowPayload)
         .eq('id', rowRef.id)
@@ -10016,7 +10013,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
       }
 
       if (groupUpdate) {
-        const { error: groupError } = await supabaseOperaciones
+        const { error: groupError } = await supabase
           .from('paaas_2026')
           .update({ t1: groupUpdate.q, t2: groupUpdate.q, t3: groupUpdate.q, t4: groupUpdate.q })
           .eq('id', groupUpdate.id);
