@@ -19,7 +19,6 @@ const ADMIN = { role: 'ADMIN', modulos: null };
 const SUPER = { role: 'ADMIN', isSuperAdmin: true, modulos: null };
 const OPERADOR = { role: 'OPERATOR', modulos: null };
 const LECTURA = { role: 'VIEWER', modulos: null };
-const AUDITOR = { role: 'VIEWER', areaAuditoria: true, modulos: ['auditoria'] };
 
 const preguntas = TEMAS.flatMap((t) => t.preguntas);
 const ids = (lista) => lista.map((q) => q.id);
@@ -48,11 +47,9 @@ ok('operador: edita pero no elimina', ['estatus.editar', 'estatus.eliminar'].map
 ok('admin sin superadmin: no ve dar de baja', ids(temasPara(ADMIN).flatMap((t) => t.preguntas)).includes('admin.baja'), false);
 ok('superadmin: sí ve dar de baja', ids(temasPara(SUPER).flatMap((t) => t.preguntas)).includes('admin.baja'), true);
 ok('sólo el superadmin ve cómo cambiar la suya', [ADMIN, SUPER].map((p) => ids(temasPara(p).flatMap((t) => t.preguntas)).includes('admin.micontrasena')), [false, true]);
-ok('usuario de Auditoría: cuenta + Auditoría', temasDe(AUDITOR), ['cuenta', 'auditoria']);
-ok('usuario de Auditoría: captura en Auditoría', ids(temasPara(AUDITOR).find((t) => t.id === 'auditoria').preguntas).includes('auditoria.capturar'), true);
-ok('lectura sin área: no ve cómo capturar letras', ids(temasPara(LECTURA).find((t) => t.id === 'auditoria').preguntas).includes('auditoria.capturar'), false);
+ok('Auditoría se retiró: la ayuda ya no la menciona', /auditor[ií]a/i.test(JSON.stringify(TEMAS).replace(/auditoria de cambios/g, '')), false);
 ok('sólo 2027: Mis servicios lleva a 2027', destinoPara({ role: 'OPERATOR', modulos: ['2027.mis'] }, TEMAS[1].preguntas[0].ir), '2027.mis');
-ok('sin la vista: no hay botón para ir', destinoPara({ role: 'OPERATOR', modulos: ['auditoria'] }, TEMAS[1].preguntas[0].ir), null);
+ok('sin la vista: no hay botón para ir', destinoPara({ role: 'OPERATOR', modulos: ['ppi'] }, TEMAS[1].preguntas[0].ir), null);
 ok('P.P.I.: lectura consulta pero no ve cómo capturar', ['ppi.consultar', 'ppi.capturar'].map((id) => ids(temasPara(LECTURA).flatMap((t) => t.preguntas)).includes(id)), [true, false]);
 ok('Historial sólo para administradores', [destinoPara(ADMIN, { vista: 'historial', etiqueta: '' }), destinoPara(OPERADOR, { vista: 'historial', etiqueta: '' })], ['historial', null]);
 
@@ -70,8 +67,8 @@ console.log('\n=== Pantalla actual ===');
 ok('Pagos 2026 → tema Pagos', temaDeVista(temasPara(ADMIN), '2026.pagos')?.id, 'pagos');
 ok('Accesos → Administración', temaDeVista(temasPara(ADMIN), 'accesos')?.id, 'admin');
 ok('Resumen 2027 → Resumen', temaDeVista(temasPara(ADMIN), '2027.resumen')?.id, 'resumen');
-ok('nombres de pantallas', ['2026.pagos', '2026.estatus', 'reportes.paaas', 'auditoria', 'historial'].map(nombreVista),
-  ['Pagos 2026', 'Estatus servicios (2026)', 'PAAAS', 'Auditoría', 'Historial']);
+ok('nombres de pantallas', ['2026.pagos', '2026.estatus', 'reportes.paaas', 'ppi', 'historial'].map(nombreVista),
+  ['Pagos 2026', 'Estatus servicios (2026)', 'PAAAS', 'P.P.I.', 'Historial']);
 
 console.log('\n=== El buscador entiende a la gente ===');
 ok('normaliza acentos y signos', normalizar('¿Cómo cambio mi CONTRASEÑA?'), 'como cambio mi contrasena');
@@ -86,8 +83,7 @@ const casos = [
   [OPERADOR, 'cancelar un servicio', 'mis.cancelar'],
   [ADMIN, 'descargar pdf de pagos', 'pagos.descargar'],
   [ADMIN, 'exportar a excel el reporte', 'pagos.descargar'],
-  [ADMIN, 'qué significa la letra R', 'auditoria.letras'],
-  [AUDITOR, 'importar mi hoja de excel', 'auditoria.importar'],
+  [OPERADOR, 'agregar otra situación de la clave de cartera', 'ppi.situacion'],
   [ADMIN, 'dar de alta un usuario nuevo', 'admin.alta'],
   [ADMIN, 'quién modificó este registro', 'admin.historial'],
   [SUPER, 'darle una contraseña temporal', 'admin.contrasena'],

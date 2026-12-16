@@ -1,14 +1,15 @@
 import React from 'react';
-import { AlertTriangle, ClipboardCheck, Eye, EyeOff, LayoutGrid } from 'lucide-react';
-import { GRUPOS_VISTAS, TODAS_LAS_VISTAS, normalizarModulos, puedeVer, resumenModulos } from '../utils/vistas';
+import { Eye, EyeOff, LayoutGrid } from 'lucide-react';
+import { GRUPOS_VISTAS, TODAS_LAS_VISTAS, normalizarModulos, resumenModulos } from '../utils/vistas';
 
-// Qué vistas ve una persona y si es del área de Auditoría. Se usa al dar de
+// Qué vistas ve una persona. Se usa al dar de
 // alta y en la fila de cada usuario (Accesos → Usuarios). No guarda nada: el
 // que lo usa decide cuándo.
 
 export interface Permisos {
   /** null = todas las vistas. */
   modulos: string[] | null;
+  /** Del módulo de Auditoría, ya retirado: se conserva tal como estaba. */
   areaAuditoria: boolean;
 }
 
@@ -16,8 +17,6 @@ interface Props {
   valor: Permisos;
   onCambio: (p: Permisos) => void;
   deshabilitado?: boolean;
-  /** Al elegir "Usuario de Auditoría" (el alta lo usa para sugerir Solo lectura). */
-  onPresetAuditoria?: () => void;
 }
 
 const Casilla: React.FC<{ marcada: boolean; parcial?: boolean; className?: string }> = ({ marcada, parcial, className = '' }) => (
@@ -29,7 +28,7 @@ const Casilla: React.FC<{ marcada: boolean; parcial?: boolean; className?: strin
   </span>
 );
 
-const SelectorPermisos: React.FC<Props> = ({ valor, onCambio, deshabilitado, onPresetAuditoria }) => {
+const SelectorPermisos: React.FC<Props> = ({ valor, onCambio, deshabilitado }) => {
   const elegidas = new Set(valor.modulos ?? TODAS_LAS_VISTAS);
   const poner = (ids: string[], si: boolean) => {
     const n = new Set(elegidas);
@@ -39,41 +38,11 @@ const SelectorPermisos: React.FC<Props> = ({ valor, onCambio, deshabilitado, onP
 
   const presets: { id: string; etiqueta: string; icono: React.ElementType; aplicar: () => void; activo: boolean }[] = [
     { id: 'todas', etiqueta: 'Todas', icono: LayoutGrid, activo: valor.modulos === null, aplicar: () => onCambio({ ...valor, modulos: null }) },
-    {
-      id: 'auditoria', etiqueta: 'Usuario de Auditoría', icono: ClipboardCheck,
-      activo: valor.areaAuditoria && valor.modulos?.length === 1 && valor.modulos[0] === 'auditoria',
-      aplicar: () => { onCambio({ modulos: ['auditoria'], areaAuditoria: true }); onPresetAuditoria?.(); },
-    },
     { id: 'ninguna', etiqueta: 'Ninguna', icono: EyeOff, activo: valor.modulos?.length === 0, aplicar: () => onCambio({ ...valor, modulos: [] }) },
   ];
 
-  const sinVistaAuditoria = valor.areaAuditoria && !puedeVer(valor.modulos, 'auditoria');
-
   return (
     <fieldset disabled={deshabilitado} className="space-y-3 disabled:opacity-60">
-      {/* Área de Auditoría */}
-      <button
-        type="button"
-        role="switch"
-        aria-checked={valor.areaAuditoria}
-        onClick={() => onCambio({ ...valor, areaAuditoria: !valor.areaAuditoria })}
-        className={`w-full flex items-center gap-3 rounded-2xl border-2 p-3.5 text-left transition-all ${
-          valor.areaAuditoria ? 'border-cyan-500 bg-cyan-50/70' : 'border-slate-200 bg-white hover:border-slate-300'}`}
-      >
-        <span className={`flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl ${valor.areaAuditoria ? 'bg-cyan-600 text-white' : 'bg-slate-100 text-slate-400'}`}>
-          <ClipboardCheck className="h-5 w-5" />
-        </span>
-        <span className="flex-1 min-w-0">
-          <span className="block text-sm font-bold text-slate-800">Área de Auditoría</span>
-          <span className="block text-[11px] text-slate-500 leading-snug">
-            Captura, corrige, agrega y quita en el módulo de Auditoría. Nadie más lo puede modificar, ni los administradores.
-          </span>
-        </span>
-        <span className={`relative h-6 w-11 flex-shrink-0 rounded-full transition-colors ${valor.areaAuditoria ? 'bg-cyan-600' : 'bg-slate-300'}`}>
-          <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${valor.areaAuditoria ? 'left-[22px]' : 'left-0.5'}`} />
-        </span>
-      </button>
-
       {/* Atajos */}
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">Vistas</span>
@@ -125,15 +94,6 @@ const SelectorPermisos: React.FC<Props> = ({ valor, onCambio, deshabilitado, onP
         })}
       </div>
 
-      {sinVistaAuditoria && (
-        <div className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5">
-          <AlertTriangle className="h-4 w-4 flex-shrink-0 text-amber-600" />
-          <p className="flex-1 text-xs text-amber-800">Es del área de Auditoría pero no tiene la vista de Auditoría: no podrá entrar a capturar.</p>
-          <button type="button" onClick={() => poner(['auditoria'], true)} className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-amber-700">
-            Darle la vista
-          </button>
-        </div>
-      )}
       {valor.modulos?.length === 0 && (
         <p className="text-[11px] text-slate-500">Sin vistas, la persona entra y ve un aviso de que aún no tiene módulos asignados.</p>
       )}

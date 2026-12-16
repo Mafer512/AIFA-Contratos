@@ -8,8 +8,11 @@ import { User, UserRole } from '../types';
 import {
   ANIOS_PPI, FUENTES, AVANCE, SITUACIONES, CAPITULOS, CAMPOS_MONTO, num, centavos, componenteVacio, proyectoVacio,
   normalizarComponente, pendientes, sumaAnios, sumaFuentes, totales, diferenciaProyecto, revisarProyecto, fmt, fmtCorto,
-  tieneClave, faltaRepartir, desgloseAnio, type AnioPpi, type Componente, type DesgloseProyecto, type Proyecto,
+  tieneClave, faltaRepartir, desgloseAnio, COLOR_PUNTO_SITUACION, validarSituacion,
+  type AnioPpi, type Componente, type DesgloseProyecto, type Proyecto,
 } from '../utils/ppi';
+import SelectorOpciones from './SelectorOpciones';
+import { buscarEstatusExistente, type EstatusExtra } from '../utils/estatusOpciones';
 
 // P.P.I.: la cartera de Programas y Proyectos de Inversión. En lugar de la
 // hoja de 40 columnas, una tarjeta por proyecto y su ficha: datos del
@@ -29,11 +32,38 @@ const COLOR_SITUACION: Record<string, string> = {
 };
 const colorSituacion = (s: string | null) => COLOR_SITUACION[s ?? ''] ?? 'bg-slate-100 text-slate-700 ring-slate-200';
 
-const Situacion: React.FC<{ s: string | null }> = ({ s }) => (
-  <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ring-1 whitespace-nowrap ${colorSituacion(s)}`}>
-    {s || 'Sin situación'}
-  </span>
-);
+/** Situaciones que agregó el equipo (tabla ppi_situaciones), para pintarlas con su color. */
+const SituacionesExtra = createContext<readonly EstatusExtra[]>([]);
+
+const Situacion: React.FC<{ s: string | null }> = ({ s }) => {
+  const color = useContext(SituacionesExtra).find((e) => e.nombre === s)?.color;
+  return (
+    <span
+      className={`inline-flex items-center text-center rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ring-1 ${color ? 'text-slate-800' : colorSituacion(s)}`}
+      style={color ? { backgroundColor: `${color}1F`, '--tw-ring-color': `${color}80` } as React.CSSProperties : undefined}
+    >
+      {s || 'Sin situación'}
+    </span>
+  );
+};
+
+const TEXTOS_SITUACION = {
+  campo: 'Situación de la clave',
+  lista: 'Opciones de situación',
+  fijas: 'Situación de la clave',
+  quitar: 'Quitar situación',
+  ejemplo: 'Ej. En revisión de la UI',
+  enUso: (n: number) => `La usa${n === 1 ? ' 1 proyecto' : `n ${n} proyectos`}: cámbiales la situación antes de quitarla.`,
+};
+
+/** Lo que la ficha necesita para ofrecer y guardar situaciones nuevas. */
+interface OpcionesSituacion {
+  /** false: falta la tabla (migración 20261216000000). */
+  listas: boolean | null;
+  usos: Record<string, number>;
+  onAgregar: (nombre: string, color: string) => Promise<{ nombre: string } | { error: string }>;
+  onQuitar?: (e: EstatusExtra) => Promise<string | null>;
+}
 
 /** true en la ficha de quien sólo consulta: los campos se ven, pero no se editan. */
 const SoloLectura = createContext(false);
@@ -256,7 +286,9 @@ const FichaProyecto: React.FC<{
   onCerrar: () => void;
   onGuardar: Guardar;
   onBorrar: (p: Proyecto) => Promise<string | null>;
-}> = ({ original, nuevoOrden, puedeCapturar, puedeBorrar, onCerrar, onGuardar, onBorrar }) => {
+  situaciones: OpcionesSituacion;
+}> = ({ original, nuevoOrden, puedeCapturar, puedeBorrar, onCerrar, onGuardar, onBorrar, situaciones }) => {
+  const extras = useContext(SituacionesExtra);
   const inicial = useMemo(() => original ?? proyectoVacio(nuevoOrden), [original, nuevoOrden]);
   const [f, setF] = useState<Proyecto>(inicial);
   const [abiertos, setAbiertos] = useState<Set<number>>(() => new Set(inicial.componentes.length === 1 ? [0] : []));
@@ -327,7 +359,7 @@ const FichaProyecto: React.FC<{
   const titulo = original ? original.nombre_corto : 'Nuevo proyecto';
 
   return (
-    <div className="fixed inset-0 z-[9997] flex items-center justify-center p-2 sm:p-4" style={{ backgroundColor: 'rgba(15,23,42,0.6)', backdropFilter: 'blur(3px)' }} onClick={cerrar}>
+    <div className="fixed inset-0 z-[9997] flex items-center justify-center p-2 sm:p-4" style={{ margin: 0, backgroundColor: 'rgba(15,23,42,0.6)', backdropFilter: 'blur(3px)' }} onClick={cerrar}>
       <form role="dialog" aria-modal="true" aria-label={original ? `Ficha de ${original.nombre_corto}` : 'Nuevo proyecto'} noValidate onSubmit={guardar} onClick={(e) => e.stopPropagation()}
         className="bg-white rounded-3xl shadow-2xl w-full max-w-4xl max-h-[95vh] flex flex-col overflow-hidden">
         <div className="px-5 sm:px-6 py-4 text-white flex-shrink-0" style={{ background: 'linear-gradient(120deg, #0F4C3A, #1B3A5E)' }}>
@@ -335,6 +367,7 @@ const FichaProyecto: React.FC<{
             <div className="min-w-0">
               <p className="text-[11px] font-bold uppercase tracking-widest text-emerald-200/80">P.P.I. · {soloLectura ? 'Consulta' : original ? 'Ficha del proyecto' : 'Alta de proyecto'}</p>
               <h3 className="text-lg font-bold truncate">{titulo}</h3>
+              {f.numero_solicitud && <p className="text-xs text-emerald-100/80">No. Solicitud: <b className="text-white">{f.numero_solicitud}</b></p>}
             </div>
             <button type="button" onClick={cerrar} aria-label="Cerrar" className="w-8 h-8 flex-shrink-0 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/20"><X className="h-4 w-4" /></button>
           </div>
@@ -399,13 +432,30 @@ const FichaProyecto: React.FC<{
           <section className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
             <p className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-[#0F4C3A]"><KeyRound className="h-3.5 w-3.5" /> Clave de cartera</p>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              <label className="block">
+              <div className="block min-w-0 col-span-2 sm:col-span-1">
                 <span className={etiquetaCls}>Situación</span>
-                <select disabled={ro} value={f.situacion_clave ?? ''} onChange={(e) => poner('situacion_clave', e.target.value || null)} aria-label="Situación de la clave" className={campoCls}>
-                  <option value="">—</option>
-                  {[...SITUACIONES, ...(f.situacion_clave && !(SITUACIONES as readonly string[]).includes(f.situacion_clave) ? [f.situacion_clave] : [])].map((s) => <option key={s} value={s}>{s}</option>)}
-                </select>
-              </label>
+                {ro ? (
+                  <input readOnly value={f.situacion_clave ?? ''} aria-label="Situación de la clave" className={campoCls} />
+                ) : (
+                  <SelectorOpciones
+                    value={f.situacion_clave ?? ''}
+                    onChange={(v) => poner('situacion_clave', v || null)}
+                    fijas={SITUACIONES}
+                    colores={COLOR_PUNTO_SITUACION}
+                    textos={TEXTOS_SITUACION}
+                    validar={validarSituacion}
+                    pastilla={(s) => <Situacion s={s} />}
+                    claseBoton="rounded-xl px-2.5 min-h-[42px]"
+                    extras={extras}
+                    usos={situaciones.usos}
+                    onAgregar={situaciones.listas ? situaciones.onAgregar : undefined}
+                    onQuitar={situaciones.listas ? situaciones.onQuitar : undefined}
+                  />
+                )}
+                {!ro && situaciones.listas === false && (
+                  <p className="mt-1 text-[11px] text-slate-400">Para agregar más opciones falta activarlo en la base de datos (migración 20261216000000).</p>
+                )}
+              </div>
               <label className="block">
                 <span className={etiquetaCls}>Número de clave</span>
                 <input readOnly={ro} value={f.clave_cartera ?? ''} onChange={(e) => poner('clave_cartera', e.target.value.toUpperCase() || null)} aria-label="Número de clave de cartera"
@@ -507,6 +557,7 @@ const FichaProyecto: React.FC<{
 // ── ¿Cómo funciona? ─────────────────────────────────────────────────────────
 
 const AyudaPpi: React.FC<{ onCerrar: () => void; puedeCapturar: boolean }> = ({ onCerrar, puedeCapturar }) => {
+  const extras = useContext(SituacionesExtra);
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onCerrar(); };
     window.addEventListener('keydown', k);
@@ -520,7 +571,7 @@ const AyudaPpi: React.FC<{ onCerrar: () => void; puedeCapturar: boolean }> = ({ 
     { icono: Save, titulo: 'Guarda', texto: 'Si algo no cuadra (por ejemplo, lo repartido por año no da el monto) te avisa en amarillo, pero te deja guardar. Lo rojo sí hay que corregirlo.' },
   ];
   return (
-    <div className="fixed inset-0 z-[9997] flex items-center justify-center p-3 sm:p-4" style={{ backgroundColor: 'rgba(15,23,42,0.6)', backdropFilter: 'blur(3px)' }} onClick={onCerrar}>
+    <div className="fixed inset-0 z-[9997] flex items-center justify-center p-3 sm:p-4" style={{ margin: 0, backgroundColor: 'rgba(15,23,42,0.6)', backdropFilter: 'blur(3px)' }} onClick={onCerrar}>
       <div role="dialog" aria-modal="true" aria-label="Cómo funciona P.P.I." className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
         <div className="px-5 sm:px-6 py-4 text-white flex items-start justify-between gap-3 flex-shrink-0" style={{ background: 'linear-gradient(120deg, #0F4C3A, #1B3A5E)' }}>
           <div>
@@ -562,7 +613,8 @@ const AyudaPpi: React.FC<{ onCerrar: () => void; puedeCapturar: boolean }> = ({ 
           </section>
           <section className="space-y-2">
             <p className="text-[11px] font-black uppercase tracking-wider text-slate-500">Situación de la clave de cartera</p>
-            <div className="flex flex-wrap gap-1.5">{SITUACIONES.map((s) => <Situacion key={s} s={s} />)}</div>
+            <div className="flex flex-wrap gap-1.5">{[...SITUACIONES, ...extras.map((e) => e.nombre)].map((s) => <Situacion key={s} s={s} />)}</div>
+            {puedeCapturar && <p className="text-[12px] text-slate-500">¿Falta una? En la ficha, pulsa <b>Situación</b> y luego <b>Agregar otra opción</b>.</p>}
           </section>
           <p className="flex items-start gap-1.5 text-[12px] text-slate-500">
             <Users className="h-3.5 w-3.5 flex-shrink-0 mt-0.5" />
@@ -715,6 +767,47 @@ const PPI: React.FC<{ user: User }> = ({ user }) => {
   const [resaltado, setResaltado] = useState<number | null>(null);
   const [descargando, setDescargando] = useState(false);
   const [barra, setBarra] = useState<AnioPpi | 'sin' | null>(null);
+  const [extras, setExtras] = useState<EstatusExtra[]>([]);
+  // null: cargando; false: falta la tabla (migración 20261216000000).
+  const [extrasListas, setExtrasListas] = useState<boolean | null>(null);
+
+  const cargarExtras = useCallback(async (): Promise<EstatusExtra[]> => {
+    const { data, error } = await supabase.from('ppi_situaciones').select('id, nombre, color').order('id');
+    if (error) {
+      console.error('Situaciones de P.P.I.:', error);
+      setExtrasListas(false);
+      return [];
+    }
+    const lista = (data ?? []) as EstatusExtra[];
+    setExtras(lista);
+    setExtrasListas(true);
+    return lista;
+  }, []);
+  useEffect(() => { void cargarExtras(); }, [cargarExtras]);
+
+  const agregarSituacion: OpcionesSituacion['onAgregar'] = async (nombre, color) => {
+    const { data, error } = await supabase.from('ppi_situaciones').insert([{ nombre, color }]).select('id, nombre, color').single();
+    if (error) {
+      // Alguien más la agregó al mismo tiempo (o con otras mayúsculas): se usa ésa.
+      if (error.code === '23505') {
+        const ya = buscarEstatusExistente(nombre, SITUACIONES, await cargarExtras());
+        if (ya) return { nombre: ya };
+      }
+      if (error.code === '42501') return { error: 'Tu usuario no puede agregar opciones.' };
+      if (error.code === '23514') return { error: 'Ese nombre no se puede usar: elige otro.' };
+      return { error: error.message || 'No se pudo agregar la opción.' };
+    }
+    setExtras((prev) => [...prev, data as EstatusExtra]);
+    return { nombre: (data as EstatusExtra).nombre };
+  };
+  const quitarSituacion = async (e: EstatusExtra): Promise<string | null> => {
+    const { data, error } = await supabase.from('ppi_situaciones').delete().eq('id', e.id).select('id');
+    if (error) return error.message || 'No se pudo quitar la opción.';
+    // Sin permiso, la política no borra nada y tampoco avisa.
+    if (!data?.length) return 'Sólo un administrador puede quitar opciones.';
+    setExtras((prev) => prev.filter((x) => x.id !== e.id));
+    return null;
+  };
 
   const cargar = useCallback(async () => {
     setCargando(true);
@@ -822,11 +915,16 @@ const PPI: React.FC<{ user: User }> = ({ user }) => {
     const otras = [...new Set(proyectos.map((p) => p.situacion_clave ?? '').filter((s) => s && !(SITUACIONES as readonly string[]).includes(s)))];
     return [...SITUACIONES, ...otras];
   }, [proyectos]);
+  const usosSituacion = useMemo(() => {
+    const n: Record<string, number> = {};
+    proyectos.forEach((p) => { if (p.situacion_clave) n[p.situacion_clave] = (n[p.situacion_clave] ?? 0) + 1; });
+    return n;
+  }, [proyectos]);
   const deSituacion = (s: string) => proyectos.filter((p) => s === TODAS || (p.situacion_clave ?? '') === s);
 
   const q = busqueda.trim().toLowerCase();
   const visibles = deSituacion(situacion).filter((p) => !q || [
-    p.nombre_corto, p.nombre, p.area_requirente, p.enlace, p.clave_cartera, p.situacion_clave, p.programa_presupuestario, p.observaciones,
+    p.nombre_corto, p.nombre, p.area_requirente, p.enlace, p.clave_cartera, p.numero_solicitud, p.situacion_clave, p.programa_presupuestario, p.observaciones,
     ...p.componentes.flatMap((c) => [c.descripcion, c.area_requirente, c.enlace]),
   ].some((v) => String(v ?? '').toLowerCase().includes(q)));
 
@@ -851,6 +949,7 @@ const PPI: React.FC<{ user: User }> = ({ user }) => {
   const nuevoOrden = Math.max(0, ...proyectos.map((p) => p.orden)) + 1;
 
   return (
+    <SituacionesExtra.Provider value={extras}>
     <div className="space-y-5">
       <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
         <div className="flex items-start gap-3">
@@ -979,7 +1078,7 @@ const PPI: React.FC<{ user: User }> = ({ user }) => {
             </div>
             <div className="relative lg:w-80">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
-              <input value={busqueda} onChange={(e) => setBusqueda(e.target.value)} placeholder="Buscar proyecto, área, enlace, clave…" aria-label="Buscar proyecto"
+              <input value={busqueda} onChange={(e) => setBusqueda(e.target.value)} placeholder="Buscar proyecto, solicitud, área, clave…" aria-label="Buscar proyecto"
                 className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#0F4C3A]/25" />
             </div>
           </div>
@@ -1002,11 +1101,16 @@ const PPI: React.FC<{ user: User }> = ({ user }) => {
                     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setAbierto(p); } }}
                     className={`group cursor-pointer text-left rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C3A]/40 border bg-white p-4 shadow-sm hover:shadow-md hover:border-[#0F4C3A]/40 transition-all flex flex-col gap-3 ${p.id === resaltado ? 'border-emerald-400 ring-2 ring-emerald-300' : 'border-slate-200'}`}>
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 min-w-0">
                         <span className="flex h-7 w-7 rounded-lg bg-[#0F4C3A] text-white items-center justify-center text-[11px] font-black flex-shrink-0 tabular-nums">{String(n).padStart(2, '0')}</span>
                         <h3 className="font-black text-slate-900 tracking-tight leading-tight">{p.nombre_corto}</h3>
+                        {p.numero_solicitud && (
+                          <span className="inline-flex items-center rounded-lg bg-[#0F4C3A] px-2 py-1 text-[11px] leading-none text-emerald-50 whitespace-nowrap">
+                            No. Solicitud:&nbsp;<b className="text-white tabular-nums">{p.numero_solicitud}</b>
+                          </span>
+                        )}
                       </div>
-                      <Situacion s={p.situacion_clave} />
+                      <span className="flex-shrink-0 max-w-[45%] text-right"><Situacion s={p.situacion_clave} /></span>
                     </div>
                     <p className="text-[13px] text-slate-600 leading-snug line-clamp-2" title={p.nombre}>{p.nombre}</p>
                     <div className="flex items-end justify-between gap-2">
@@ -1051,6 +1155,7 @@ const PPI: React.FC<{ user: User }> = ({ user }) => {
           onCerrar={() => setAbierto(null)}
           onGuardar={guardar}
           onBorrar={borrar}
+          situaciones={{ listas: extrasListas, usos: usosSituacion, onAgregar: agregarSituacion, onQuitar: puedeBorrar ? quitarSituacion : undefined }}
         />
       )}
       {ayuda && <AyudaPpi onCerrar={() => setAyuda(false)} puedeCapturar={puedeCapturar} />}
@@ -1060,6 +1165,7 @@ const PPI: React.FC<{ user: User }> = ({ user }) => {
         </div>
       )}
     </div>
+    </SituacionesExtra.Provider>
   );
 };
 

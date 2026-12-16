@@ -9,7 +9,7 @@
 import { GRUPOS_VISTAS, TODAS_LAS_VISTAS, puedeVer } from './vistas.ts';
 
 /** Quién puede hacer lo que explica la respuesta. Sin requisito: cualquiera. */
-export type Requisito = 'captura' | 'admin' | 'superadmin' | 'auditoria';
+export type Requisito = 'captura' | 'admin' | 'superadmin';
 
 /** Pestaña de adentro que abre el botón "Llévame…" (la interpreta Dashboard). */
 export type DetalleDestino = 'tabla' | 'seguimiento' | 'tablaPagos' | 'resumenPagos' | 'responsables' | 'usuarios' | 'bitacora';
@@ -74,7 +74,7 @@ export const TEMAS: Tema[] = [
         pregunta: '¿Cómo me muevo por el sistema?',
         resumen: 'Todo se abre desde el menú lateral izquierdo, ordenado por año y por módulo.',
         pasos: [
-          'El menú tiene los grupos **2025** (Histórico), **2026** (Activo), **2027** (Anteproyecto), **Reportes** y **Auditoría**. Si eres administrador, abajo aparece **Administración**.',
+          'El menú tiene los grupos **2025** (Histórico), **2026** (Activo), **2027** (Anteproyecto), **Reportes** y **P.P.I.** Si eres administrador, abajo aparece **Administración**.',
           'Haz clic en el nombre de un grupo para desplegar u ocultar sus pantallas.',
           'El botón **☰** de la barra superior muestra u oculta el menú para ganar espacio.',
           'La barra **Agenda**, debajo del encabezado, muestra los eventos de **HOY** y **MAÑANA** del año que tengas abierto (2026 o 2027). Pasa el cursor sobre uno para ver de qué servicio es, o tócalo para abrir el calendario.',
@@ -149,7 +149,7 @@ export const TEMAS: Tema[] = [
           '**Operador:** captura y edita la información, pero no borra registros. Si su cuenta está ligada a un responsable, en Estatus sólo cambia los servicios de esa persona.',
           '**Administrador:** control total: usuarios, bitácora y borrado de registros.',
         ],
-        tip: 'Capturar en Auditoría no depende del rol: hay que estar marcado como **Área de Auditoría**. Si necesitas más permisos, pídelo a un administrador.',
+        tip: 'Si necesitas más permisos, pídelo a un administrador.',
         claves: 'no puedo editar boton editar rol permiso operador solo lectura administrador capturar modificar bloqueado',
       },
       {
@@ -849,106 +849,6 @@ export const TEMAS: Tema[] = [
     ],
   },
   {
-    id: 'auditoria',
-    titulo: 'Auditoría',
-    descripcion: 'Control mensual de entregables (C, R, E, N)',
-    vistas: ['auditoria'],
-    preguntas: [
-      {
-        id: 'auditoria.letras',
-        pregunta: '¿Qué significan las letras C, R, E y N?',
-        resumen: 'Cada contrato lleva una letra por mes que dice cómo va su entrega:',
-        puntos: [
-          '**C · Completo:** la entrega de ese mes está completa.',
-          '**R · Revisado:** la entrega de ese mes ya fue revisada.',
-          '**E · En revisión:** la entrega de ese mes se está revisando.',
-          '**N · No aplica:** ese mes no aplica para el contrato.',
-          '**Por registrar** (naranja): el mes ya terminó, el contrato estaba vigente y aún no tiene letra.',
-          '**Fuera de vigencia** (rayado): el contrato no estaba vigente ese mes; se puede capturar igual.',
-        ],
-        tip: 'Una celda vacía en un mes que todavía no termina no es un pendiente: simplemente aún no toca.',
-        ir: { vista: 'auditoria', etiqueta: 'Ir a Auditoría' },
-        claves: 'letras c r e n completo revisado en revision no aplica significado por registrar fuera de vigencia colores',
-      },
-      {
-        id: 'auditoria.capturar',
-        pregunta: '¿Cómo capturo una letra?',
-        resumen: 'Se captura como en Excel: eliges la celda y escribes la letra.',
-        pasos: [
-          'Haz clic en la celda del contrato y el mes: se abre una ventanita con las cuatro letras, quién puso la actual y el historial de la celda.',
-          'O, con la celda elegida, escribe **C**, **R**, **E** o **N**: el cursor pasa solo al mes siguiente.',
-          '**Supr** borra la letra; las flechas y **Tab** te mueven.',
-        ],
-        tip: '**Ctrl + Z** deshace la última captura. También aparece **Deshacer** en el aviso de abajo.',
-        requiere: 'auditoria',
-        ir: { vista: 'auditoria', etiqueta: 'Ir a Auditoría' },
-        claves: 'capturar letra celda escribir marcar mes teclado auditoria',
-      },
-      {
-        id: 'auditoria.varias',
-        pregunta: '¿Cómo lleno varias celdas o pego desde Excel?',
-        resumen: 'Puedes capturar en bloque, igual que en una hoja de cálculo.',
-        pasos: [
-          'Arrastra sobre la tabla (o usa **Shift** + flechas) y elige la letra en la barra que aparece abajo, o escríbela.',
-          'Para pegar, copia un bloque de letras en Excel, elige la celda de inicio y pulsa **Ctrl + V**.',
-          'Una sola letra pegada sobre varias celdas elegidas las llena todas.',
-        ],
-        requiere: 'auditoria',
-        ir: { vista: 'auditoria', etiqueta: 'Ir a Auditoría' },
-        claves: 'varias celdas bloque pegar copiar excel ctrl v arrastrar seleccionar llenar',
-      },
-      {
-        id: 'auditoria.servicios',
-        pregunta: '¿Cómo agrego contratos o traigo los servicios del año?',
-        resumen: 'Hay dos botones para armar la lista de contratos del año:',
-        pasos: [
-          '**Traer servicios del año** (aparece cuando hay pendientes): junta los servicios de Estatus y los contratos de Pagos que aún no están; tú eliges cuáles agregar.',
-          '**Agregar servicio**: para un contrato, pedido o servicio que no está en Estatus ni en Pagos. El número de contrato es opcional.',
-        ],
-        tip: 'El año se elige arriba a la derecha; cada año tiene sus propios contratos y letras.',
-        requiere: 'auditoria',
-        ir: { vista: 'auditoria', etiqueta: 'Ir a Auditoría' },
-        claves: 'agregar contrato servicio traer servicios del año nuevo pedido lista',
-      },
-      {
-        id: 'auditoria.importar',
-        pregunta: '¿Cómo importo nuestra hoja de Excel?',
-        resumen: 'Puedes subir la misma hoja de control que ya llevan.',
-        pasos: [
-          'Pulsa **Importar Excel**.',
-          'Arrastra el archivo a la ventana o haz clic para elegirlo. Debe tener el encabezado **No. Contrato o Pedido** y los meses.',
-          'Revisa lo que va a cambiar y confirma la importación.',
-        ],
-        tip: 'Las celdas vacías del archivo no borran lo que ya está capturado.',
-        requiere: 'auditoria',
-        ir: { vista: 'auditoria', etiqueta: 'Ir a Auditoría' },
-        claves: 'importar subir excel hoja archivo cargar xlsx',
-      },
-      {
-        id: 'auditoria.descargar',
-        pregunta: '¿Cómo descargo el Excel de Auditoría?',
-        resumen: 'Con el botón **Excel** (ícono de descarga) de la barra de Auditoría.',
-        puntos: [
-          'Baja lo que ves en pantalla, con la búsqueda y los filtros aplicados.',
-          'Respeta el formato de la hoja original: colores, conteos con fórmula y leyenda.',
-        ],
-        ir: { vista: 'auditoria', etiqueta: 'Ir a Auditoría' },
-        claves: 'descargar exportar excel auditoria bajar archivo',
-      },
-      {
-        id: 'auditoria.permiso',
-        pregunta: '¿Por qué no puedo capturar en Auditoría?',
-        resumen: 'Sólo el **área de Auditoría** captura. Las demás personas consultan, filtran, revisan el historial de cada celda y descargan el Excel.',
-        pasos: [
-          'Si te toca capturar, pide a un administrador que te marque como **Área de Auditoría** en Accesos → Usuarios.',
-          'Cierra sesión y vuelve a entrar para que se aplique.',
-        ],
-        tip: 'Dentro del módulo, el botón **?** abre una guía completa de Auditoría.',
-        claves: 'no puedo capturar auditoria candado consulta permiso area de auditoria bloqueado',
-      },
-    ],
-  },
-  {
     id: 'ppi',
     titulo: 'P.P.I.',
     descripcion: 'Programas y Proyectos de Inversión',
@@ -960,7 +860,8 @@ export const TEMAS: Tema[] = [
         resumen: 'En **P.P.I.** cada proyecto es una tarjeta; pulsa la tarjeta para ver su ficha completa.',
         puntos: [
           'Arriba: el total de la cartera, cuántos tienen clave vigente, lo autorizado, adjudicado, ejercido y pagado, y cuánto toca a cada año (2027 a 2031).',
-          'Filtra por la situación de la clave (**Vigente**, **Pendiente de autorización**…) o usa el buscador: nombre, área, enlace, clave o componente.',
+          'Junto al nombre de cada proyecto está su **No. Solicitud**, si ya se capturó.',
+          'Filtra por la situación de la clave (**Vigente**, **Pendiente de autorización**…) o usa el buscador: nombre, No. de solicitud, área, enlace, clave o componente.',
           'La ficha tiene tres partes: **Proyecto**, **Clave de cartera** y **Componentes**. Pulsa un componente para ver su reparto por año, fuente y avance.',
           'El botón **Excel** baja la hoja con el acomodo de siempre, un renglón por componente.',
         ],
@@ -981,6 +882,20 @@ export const TEMAS: Tema[] = [
         requiere: 'captura',
         ir: { vista: 'ppi', etiqueta: 'Ir a P.P.I.' },
         claves: 'capturar editar corregir agregar nuevo proyecto componente monto anual autorizado adjudicado ejercido pagado ppi',
+      },
+      {
+        id: 'ppi.situacion',
+        pregunta: 'La situación de la clave de cartera no está en la lista, ¿cómo la agrego?',
+        resumen: 'Se agrega desde el mismo campo **Situación** y queda disponible para todos los proyectos.',
+        pasos: [
+          'Abre la ficha del proyecto y, en **Clave de cartera**, pulsa **Situación**.',
+          'Hasta abajo pulsa **Agregar otra opción**, escribe el nombre y elige un color.',
+          'Pulsa **Agregar y elegir** y después **Guardar cambios**.',
+        ],
+        tip: 'Un administrador puede quitar una opción con el bote de basura, siempre que ningún proyecto la use.',
+        requiere: 'captura',
+        ir: { vista: 'ppi', etiqueta: 'Ir a P.P.I.' },
+        claves: 'situacion clave de cartera agregar otra opcion nueva situacion ppi lista color',
       },
     ],
   },
@@ -1017,19 +932,6 @@ export const TEMAS: Tema[] = [
         tip: 'Los cambios se aplican en su próximo inicio de sesión.',
         ir: { vista: 'accesos', detalle: 'usuarios', etiqueta: 'Ir a Usuarios' },
         claves: 'cambiar rol permisos vistas modulos servicios que ve operador administrador solo lectura',
-      },
-      {
-        id: 'admin.auditoria',
-        pregunta: '¿Cómo doy permiso de captura en Auditoría?',
-        resumen: 'Marcando a la persona como parte del **Área de Auditoría**.',
-        pasos: [
-          'En **Accesos → Usuarios** abre **Vistas** en el renglón de la persona.',
-          'Marca **Área de Auditoría**, o usa **Usuario de Auditoría** (área + sólo Auditoría + Solo lectura).',
-          'Pulsa **Guardar vistas**.',
-        ],
-        tip: 'Para capturar en Auditoría no hace falta ser Operador: con Solo lectura captura ahí y no puede cambiar nada más.',
-        ir: { vista: 'accesos', detalle: 'usuarios', etiqueta: 'Ir a Usuarios' },
-        claves: 'auditoria permiso captura area de auditoria usuario de auditoria',
       },
       {
         id: 'admin.contrasena',
@@ -1128,7 +1030,6 @@ export const TEMAS: Tema[] = [
 export interface PerfilAyuda {
   role: string;
   isSuperAdmin?: boolean;
-  areaAuditoria?: boolean;
   modulos?: readonly string[] | null;
 }
 
@@ -1140,7 +1041,6 @@ export const cumple = (p: PerfilAyuda, requiere?: Requisito): boolean => {
     case 'captura': return p.role === 'ADMIN' || p.role === 'OPERATOR';
     case 'admin': return esAdmin(p);
     case 'superadmin': return esAdmin(p) && p.isSuperAdmin === true;
-    case 'auditoria': return p.areaAuditoria === true;
   }
 };
 

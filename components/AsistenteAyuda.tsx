@@ -18,7 +18,7 @@ import {
 
 interface Props {
   user: User;
-  /** La pantalla abierta ("2026.pagos", "auditoria", "historial"…), para marcar su tema. */
+  /** La pantalla abierta ("2026.pagos", "ppi", "historial"…), para marcar su tema. */
   vistaActual: string | null;
   /** Abre una pantalla del tablero. detalle elige la pestaña de adentro. */
   onIr: (vista: string, detalle?: string) => void;
@@ -46,7 +46,6 @@ const ASPECTO_TEMA: Record<string, { icono: React.ElementType; color: string }> 
   organigrama: { icono: Network, color: '#7C3AED' },
   gantt: { icono: GanttChartSquare, color: '#1B3A5E' },
   pagos: { icono: Wallet, color: '#B38E5D' },
-  auditoria: { icono: ClipboardCheck, color: '#0891B2' },
   admin: { icono: ShieldCheck, color: '#B45309' },
 };
 const ASPECTO_OTRO = { icono: MessageCircleQuestion, color: '#0F4C3A' };
@@ -79,7 +78,7 @@ const AsistenteAyuda: React.FC<Props> = ({ user, vistaActual, onIr }) => {
   const temas = useMemo(
     () => temasPara(user),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [user.role, user.isSuperAdmin, user.areaAuditoria, user.modulos],
+    [user.role, user.isSuperAdmin, user.modulos],
   );
   const preguntaPorId = useMemo(() => new Map(temas.flatMap((t) => t.preguntas.map((q) => [q.id, q] as const))), [temas]);
   const temaPorId = useMemo(() => new Map(temas.map((t) => [t.id, t] as const)), [temas]);

@@ -1,7 +1,7 @@
 // Qué vistas del tablero puede ver cada persona.
 //
 // profiles.modulos guarda la lista de llaves permitidas ("2026.pagos",
-// "auditoria"…). null quiere decir "todas": así estaban todas las cuentas
+// "ppi"…). null quiere decir "todas": así estaban todas las cuentas
 // antes de que existiera el permiso y nadie pierde acceso al aplicarlo.
 // Historial y Accesos no están aquí: siguen siendo sólo de administradores.
 //
@@ -53,10 +53,6 @@ export const GRUPOS_VISTAS: GrupoVistas[] = [
     ],
   },
   {
-    id: 'auditoria', etiqueta: 'Auditoría', detalle: 'Control de entregables',
-    vistas: [{ id: 'auditoria', etiqueta: 'Auditoría' }],
-  },
-  {
     id: 'ppi', etiqueta: 'P.P.I.', detalle: 'Programas y Proyectos de Inversión',
     vistas: [{ id: 'ppi', etiqueta: 'P.P.I.' }],
   },
@@ -67,8 +63,16 @@ export const TODAS_LAS_VISTAS: string[] = GRUPOS_VISTAS.flatMap((g) => g.vistas.
 /** Vistas que ya no existen y la que las reemplaza: quien tenía la vieja ve la nueva. */
 const REEMPLAZOS: Record<string, string> = { '2027.estatus': '2027.mis' };
 
+/**
+ * Pantallas retiradas del tablero: nadie las ve, aunque su lista las traiga o
+ * vea "todas". Auditoría se quitó el 16 de diciembre de 2026 a petición del
+ * área; lo capturado sigue en la base (tablas auditoria_*) y su pantalla en
+ * components/Auditoria.tsx.
+ */
+const RETIRADAS: readonly string[] = ['auditoria'];
+
 export const puedeVer = (modulos: readonly string[] | null | undefined, vista: string): boolean =>
-  !modulos || modulos.includes(vista) || modulos.some((m) => REEMPLAZOS[m] === vista);
+  !RETIRADAS.includes(vista) && (!modulos || modulos.includes(vista) || modulos.some((m) => REEMPLAZOS[m] === vista));
 
 /**
  * La lista que se guarda: sin repetidos ni llaves desconocidas, en el orden
@@ -82,7 +86,7 @@ export const normalizarModulos = (modulos: readonly string[] | null | undefined)
   return lista.length === TODAS_LAS_VISTAS.length ? null : lista;
 };
 
-/** "Todas", "Ninguna", "Sólo Auditoría", "3 de 18 vistas". */
+/** "Todas", "Ninguna", "Sólo P.P.I.", "3 de 18 vistas". */
 export const resumenModulos = (modulos: readonly string[] | null | undefined): string => {
   const n = normalizarModulos(modulos);
   if (!n) return 'Todas las vistas';
@@ -106,7 +110,6 @@ export const vistaActual = (activeTab: string, anioView: string, reportesView: s
   if (TAB_2025[activeTab]) return TAB_2025[activeTab];
   if (activeTab === '2026' || activeTab === '2027') return `${activeTab}.${anioView}`;
   if (activeTab === 'reportes') return `reportes.${reportesView}`;
-  if (activeTab === 'auditoria') return 'auditoria';
   if (activeTab === 'ppi') return 'ppi';
   return null;
 };

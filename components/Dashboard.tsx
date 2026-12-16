@@ -39,7 +39,7 @@ import { vincularPagos, parseFechaFlexible } from '../utils/fichaServicio';
 import { PanelNotas, TIPOS_NOTA, fechaNota, fechaNotaDate, type NotaServicio } from './NotasServicio';
 import MisServicios, { datosFaltantes, type ColumnasContrato, type ItemBandeja } from './MisServicios';
 import DescargarReporte from './DescargarReporte';
-import Auditoria from './Auditoria';
+import SelectorOpciones from './SelectorOpciones';
 import PPI from './PPI';
 import { Globo, GloboTexto, TarjetaEvento, ListaEventos } from './GloboAgenda';
 import AsistenteAyuda from './AsistenteAyuda';
@@ -58,8 +58,7 @@ import { puedeVer, primeraVista, destinoDeVista, vistaActual, resumenModulos, no
 import { estadoServicio, duracionesTipicas, valoresPrevios, INDICE_ADJUDICADO } from '../utils/avanceFase';
 import { tipoContratacionDe, ETIQUETAS_CALENDARIO_2027, siguienteFolio } from '../utils/servicio2027';
 import {
-  PALETA_ESTATUS, MAX_NOMBRE_ESTATUS, limpiarNombreEstatus, validarNombreEstatus, buscarEstatusExistente,
-  colorSugeridoEstatus, type EstatusExtra,
+  buscarEstatusExistente, type EstatusExtra,
 } from '../utils/estatusOpciones';
 import { ORGANIGRAMA_BASE } from '../data/organigrama';
 import { RESPONSABLE_PROFILES_CON_ORGANIGRAMA } from '../data/responsables';
@@ -798,283 +797,25 @@ interface EstatusStatusPickerProps {
   onQuitar?: (extra: EstatusExtra) => Promise<string | null>;
 }
 
-/**
- * Selector del estatus. Las 11 etapas fijas, luego las que agregó el equipo y,
- * al final, "Agregar otra opción": se escribe el nombre, se escoge un color y
- * queda elegida para este servicio y disponible para todos.
- */
-const EstatusStatusPicker: React.FC<EstatusStatusPickerProps> = ({ value, onChange, extras = [], usos = {}, onAgregar, onQuitar }) => {
-  const [abierto, setAbierto] = useState(false);
-  const [agregando, setAgregando] = useState(false);
-  const [nombre, setNombre] = useState('');
-  const [color, setColor] = useState<string>(PALETA_ESTATUS[0]);
-  const [error, setError] = useState<string | null>(null);
-  const [guardando, setGuardando] = useState(false);
-  const [quitando, setQuitando] = useState<number | null>(null);
-  const [pos, setPos] = useState<React.CSSProperties>({});
-  const botonRef = useRef<HTMLButtonElement | null>(null);
-  const panelRef = useRef<HTMLDivElement | null>(null);
-
-  const actual = String(value ?? '').trim();
-  const extraActual = extras.find((e) => e.nombre === actual) ?? null;
-  const existente = agregando ? buscarEstatusExistente(nombre, ESTATUS_2026_OPTIONS, extras) : null;
-
-  const cerrar = useCallback(() => {
-    setAbierto(false);
-    setAgregando(false);
-    setNombre('');
-    setError(null);
-  }, []);
-
-  // Fijo a la ventana: la tabla tiene su propio scroll y recortaría el panel.
-  // Si abajo no cabe, se abre hacia arriba.
-  const colocar = useCallback(() => {
-    const b = botonRef.current;
-    if (!b) return;
-    const r = b.getBoundingClientRect();
-    const ancho = Math.min(300, window.innerWidth - 16);
-    const left = Math.max(8, Math.min(r.left, window.innerWidth - ancho - 8));
-    const abajo = window.innerHeight - r.bottom - 8;
-    const arriba = r.top - 8;
-    if (abajo < 360 && arriba > abajo) {
-      setPos({ position: 'fixed', left, width: ancho, bottom: window.innerHeight - r.top + 6, maxHeight: Math.max(200, arriba - 8) });
-    } else {
-      setPos({ position: 'fixed', left, width: ancho, top: r.bottom + 6, maxHeight: Math.max(200, abajo - 8) });
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!abierto) return;
-    colocar();
-    // Si el servicio ya tiene una opción agregada, queda abajo: se muestra de entrada.
-    requestAnimationFrame(() => panelRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }));
-    const fuera = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (panelRef.current?.contains(t) || botonRef.current?.contains(t)) return;
-      cerrar();
-    };
-    const tecla = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); cerrar(); } };
-    document.addEventListener('mousedown', fuera);
-    document.addEventListener('keydown', tecla);
-    window.addEventListener('resize', colocar);
-    window.addEventListener('scroll', colocar, true);
-    return () => {
-      document.removeEventListener('mousedown', fuera);
-      document.removeEventListener('keydown', tecla);
-      window.removeEventListener('resize', colocar);
-      window.removeEventListener('scroll', colocar, true);
-    };
-  }, [abierto, colocar, cerrar]);
-
-  const elegir = (v: string) => {
-    if (v !== actual) onChange(v);
-    cerrar();
-  };
-
-  const abrirFormulario = () => {
-    setAgregando(true);
-    setNombre('');
-    setError(null);
-    setColor(colorSugeridoEstatus(extras));
-  };
-
-  const agregar = async () => {
-    if (!onAgregar || guardando) return;
-    if (existente) { elegir(existente); return; }
-    const limpio = limpiarNombreEstatus(nombre);
-    const invalido = validarNombreEstatus(limpio);
-    if (invalido) { setError(invalido); return; }
-    setGuardando(true);
-    setError(null);
-    const r = await onAgregar(limpio, color);
-    setGuardando(false);
-    if ('error' in r) { setError(r.error); return; }
-    elegir(r.nombre);
-  };
-
-  const quitar = async (e: EstatusExtra) => {
-    if (!onQuitar || quitando !== null) return;
-    if (!window.confirm(`¿Quitar la opción "${e.nombre}"?\n\nYa no aparecerá en la lista para nadie.`)) return;
-    setQuitando(e.id);
-    const err = await onQuitar(e);
-    setQuitando(null);
-    if (err) window.alert(err);
-  };
-
-  const fila = (label: string, dot: string, activa: boolean) => (
-    <>
-      <span className="h-2.5 w-2.5 rounded-full flex-shrink-0 ring-1 ring-black/10" style={{ backgroundColor: dot }} />
-      <span className={`flex-1 min-w-0 text-[12px] leading-snug ${activa ? 'font-bold text-[#0F4C3A]' : 'text-slate-700'}`}>{label}</span>
-      {activa && <CheckCircle2 className="h-3.5 w-3.5 flex-shrink-0 text-[#0F4C3A]" />}
-    </>
-  );
-
-  return (
-    <div className="w-full min-w-[200px]" onClick={(e) => e.stopPropagation()}>
-      <button
-        ref={botonRef}
-        type="button"
-        aria-label="Estatus"
-        aria-haspopup="listbox"
-        aria-expanded={abierto}
-        onClick={() => (abierto ? cerrar() : setAbierto(true))}
-        className={`w-full flex items-center justify-center gap-1 rounded-md border px-1.5 py-1 bg-white text-left transition-colors focus:outline-none focus:ring-2 focus:ring-[#0F4C3A]/40 ${abierto ? 'border-[#0F4C3A]' : 'border-slate-300 hover:border-slate-400'}`}
-      >
-        <span className="flex-1 min-w-0 flex justify-center">
-          {actual ? <BadgeEstatus label={actual} color={extraActual?.color} /> : <span className="text-xs text-slate-500">— Seleccionar —</span>}
-        </span>
-        <ChevronDown className={`h-3.5 w-3.5 flex-shrink-0 text-slate-400 transition-transform ${abierto ? 'rotate-180' : ''}`} />
-      </button>
-
-      {abierto && createPortal(
-        <div
-          ref={panelRef}
-          role="listbox"
-          aria-label="Opciones de estatus"
-          className="z-[10050] flex flex-col rounded-xl border border-slate-200 bg-white text-left shadow-2xl overflow-hidden"
-          style={pos}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="flex-1 min-h-0 overflow-y-auto p-1.5">
-            <p className="px-2 pt-1 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Etapas del proceso</p>
-            {ESTATUS_2026_OPTIONS.map((opt) => (
-              <button
-                key={opt}
-                type="button"
-                role="option"
-                aria-selected={opt === actual}
-                onClick={() => elegir(opt)}
-                className={`w-full flex items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors ${opt === actual ? 'bg-emerald-50' : 'hover:bg-slate-50'}`}
-              >
-                {fila(opt, ESTATUS_2026_COLOR_MAP[opt] ?? '#94A3B8', opt === actual)}
-              </button>
-            ))}
-
-            {extras.length > 0 && (
-              <>
-                <p className="px-2 pt-2.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Agregadas por el equipo</p>
-                {extras.map((e) => {
-                  const enUso = usos[e.nombre] ?? 0;
-                  return (
-                    <div key={e.id} className={`group flex items-center rounded-lg transition-colors ${e.nombre === actual ? 'bg-emerald-50' : 'hover:bg-slate-50'}`}>
-                      <button
-                        type="button"
-                        role="option"
-                        aria-selected={e.nombre === actual}
-                        onClick={() => elegir(e.nombre)}
-                        className="flex-1 min-w-0 flex items-center gap-2 px-2 py-1.5 text-left"
-                      >
-                        {fila(e.nombre, e.color, e.nombre === actual)}
-                      </button>
-                      {onQuitar && (
-                        <button
-                          type="button"
-                          onClick={() => quitar(e)}
-                          disabled={enUso > 0 || quitando !== null}
-                          aria-label={`Quitar la opción ${e.nombre}`}
-                          title={enUso > 0
-                            ? `La usa${enUso === 1 ? ' 1 servicio' : `n ${enUso} servicios`}: cámbiales el estatus antes de quitarla.`
-                            : 'Quitar esta opción de la lista'}
-                          className="mr-1 p-1.5 rounded-md text-slate-300 hover:text-red-600 hover:bg-red-50 disabled:hover:bg-transparent disabled:hover:text-slate-300 disabled:cursor-not-allowed opacity-60 group-hover:opacity-100 focus:opacity-100"
-                        >
-                          {quitando === e.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </>
-            )}
-
-            {actual && (
-              <button
-                type="button"
-                onClick={() => elegir('')}
-                className="w-full mt-1 flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-slate-500 hover:bg-slate-50"
-              >
-                <X className="h-3 w-3 flex-shrink-0" />
-                Quitar estatus
-              </button>
-            )}
-          </div>
-
-          {onAgregar && (
-            <div className="border-t border-slate-100 bg-slate-50/70 p-2">
-              {!agregando ? (
-                <button
-                  type="button"
-                  onClick={abrirFormulario}
-                  className="w-full flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-[#0F4C3A]/40 bg-white px-2 py-2 text-[12px] font-bold text-[#0F4C3A] hover:bg-emerald-50 hover:border-[#0F4C3A] transition-colors"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Agregar otra opción
-                </button>
-              ) : (
-                <form
-                  onSubmit={(e) => { e.preventDefault(); void agregar(); }}
-                  className="space-y-2"
-                >
-                  <input
-                    autoFocus
-                    value={nombre}
-                    maxLength={MAX_NOMBRE_ESTATUS}
-                    onChange={(e) => { setNombre(e.target.value); setError(null); }}
-                    placeholder="Ej. En espera de suficiencia"
-                    aria-label="Nombre de la nueva opción"
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-[12px] text-slate-800 placeholder:text-slate-400 focus:border-[#0F4C3A] focus:outline-none focus:ring-2 focus:ring-[#0F4C3A]/20"
-                  />
-                  {!existente && (
-                    <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Color">
-                      {PALETA_ESTATUS.map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          role="radio"
-                          aria-checked={color === c}
-                          aria-label={`Color ${c}`}
-                          onClick={() => setColor(c)}
-                          className={`h-5 w-5 rounded-full transition-transform ${color === c ? 'ring-2 ring-offset-1 ring-slate-700 scale-110' : 'hover:scale-110'}`}
-                          style={{ backgroundColor: c }}
-                        />
-                      ))}
-                    </div>
-                  )}
-                  {existente && (
-                    <p className="text-[11px] text-slate-600">Ya existe <strong>{existente}</strong>: se elegirá esa.</p>
-                  )}
-                  {error && (
-                    <p role="alert" className="flex items-start gap-1 text-[11px] font-medium text-red-600">
-                      <AlertCircle className="h-3.5 w-3.5 flex-shrink-0 mt-px" />
-                      {error}
-                    </p>
-                  )}
-                  <div className="flex items-center justify-end gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => { setAgregando(false); setError(null); }}
-                      className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-slate-500 hover:text-slate-700"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={guardando || !limpiarNombreEstatus(nombre)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F4C3A] text-white text-[11px] font-bold hover:bg-[#0d3f30] disabled:opacity-50"
-                    >
-                      {guardando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-                      {existente ? 'Elegir' : 'Agregar y elegir'}
-                    </button>
-                  </div>
-                </form>
-              )}
-            </div>
-          )}
-        </div>,
-        document.body
-      )}
-    </div>
-  );
+const TEXTOS_ESTATUS = {
+  campo: 'Estatus',
+  lista: 'Opciones de estatus',
+  fijas: 'Etapas del proceso',
+  quitar: 'Quitar estatus',
+  ejemplo: 'Ej. En espera de suficiencia',
+  enUso: (n: number) => `La usa${n === 1 ? ' 1 servicio' : `n ${n} servicios`}: cámbiales el estatus antes de quitarla.`,
 };
+
+/** Selector del estatus: las 11 etapas fijas y las opciones que agregó el equipo. */
+const EstatusStatusPicker: React.FC<EstatusStatusPickerProps> = (props) => (
+  <SelectorOpciones
+    {...props}
+    fijas={ESTATUS_2026_OPTIONS}
+    colores={ESTATUS_2026_COLOR_MAP}
+    textos={TEXTOS_ESTATUS}
+    pastilla={(nombre, color) => <BadgeEstatus label={nombre} color={color} />}
+  />
+);
 
 interface TipoServicioPickerProps {
   value: string;
@@ -1807,7 +1548,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
   const [notasPanel, setNotasPanel] = useState<{ servicioId: number; nombre: string } | null>(null);
   const [notaTooltip, setNotaTooltip] = useState<{ x: number; y: number; nota: NotaServicio } | null>(null);
   const [responsableAdminData, setResponsableAdminData] = useState<{id: string; full_name: string; responsable: string | null; role: string | null; email: string | null; is_superadmin?: boolean; baja_at?: string | null; baja_por?: string | null; photo_url?: string | null; modulos?: string[] | null; area_auditoria?: boolean}[]>([]);
-  // Vistas y área de Auditoría de un usuario: panel abierto con su borrador.
+  // Vistas de un usuario: panel abierto con su borrador.
   const [permisosPanel, setPermisosPanel] = useState<{ id: string; draft: Permisos } | null>(null);
   const [guardandoPermisos, setGuardandoPermisos] = useState(false);
   // Foto de un usuario: panel abierto, subida en curso y acuse.
@@ -3150,7 +2891,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
   };
 
   /**
-   * Guarda las vistas y el área de Auditoría del panel abierto. Aplica en el
+   * Guarda las vistas del panel abierto. Aplica en el
    * próximo inicio de sesión de la persona, como el rol.
    */
   const guardarPermisos = async () => {
@@ -12067,25 +11808,6 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
 
           )}
 
-          {/* ─ Auditoría (cyan) ─ */}
-          {ve('auditoria') && (
-          <div className="mb-1">
-            <button
-              onClick={() => handleSidebarSelection('auditoria')}
-              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[13px] font-bold tracking-wide transition-all group ${activeTab === 'auditoria'
-                ? 'bg-cyan-500/15 text-cyan-200'
-                : 'text-white/80 hover:bg-white/5 hover:text-white'
-                }`}
-            >
-              <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-cyan-500/20">
-                <ClipboardCheck className="h-3.5 w-3.5 text-cyan-300" />
-              </span>
-              <span>Auditoría</span>
-              {activeTab === 'auditoria' && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-cyan-300 flex-shrink-0" />}
-            </button>
-          </div>
-          )}
-
           {/* ─ P.P.I. (ámbar) ─ */}
           {ve('ppi') && (
           <div className="mb-1">
@@ -14343,14 +14065,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
                             <SelectorPermisos
                               valor={{ modulos: newUser.modulos, areaAuditoria: newUser.areaAuditoria }}
                               onCambio={p => setNewUser(prev => ({ ...prev, modulos: p.modulos, areaAuditoria: p.areaAuditoria }))}
-                              onPresetAuditoria={() => setNewUser(prev => ({ ...prev, role: UserRole.VIEWER }))}
                             />
-                            {newUser.areaAuditoria && newUser.role !== UserRole.VIEWER && (
-                              <p className="flex items-start gap-2 mt-3 rounded-xl bg-sky-50 border border-sky-200 px-3 py-2.5 text-[11px] text-sky-800">
-                                <Info className="h-4 w-4 flex-shrink-0 text-sky-600" />
-                                <span>Para Auditoría no hace falta ser Operador: con "Solo lectura" captura en Auditoría y no puede cambiar nada más del sistema.</span>
-                              </p>
-                            )}
                           </section>
 
                           {newUserFeedback && !newUserFeedback.ok && (
@@ -14423,7 +14138,6 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
                               { k: 'Permisos', v: rolMeta?.label ?? createdCredentials.role, mono: false },
                               { k: 'Servicios', v: createdCredentials.responsable ?? 'Todos', mono: false },
                               { k: 'Vistas', v: resumenModulos(createdCredentials.modulos), mono: false },
-                              { k: 'Auditoría', v: createdCredentials.areaAuditoria ? 'Captura (área de Auditoría)' : 'Sólo consulta', mono: false },
                             ].map(item => (
                               <div key={item.k} className="bg-white px-4 py-3 min-w-0">
                                 <dt className="text-[9px] font-bold uppercase tracking-wider text-slate-400">{item.k}</dt>
@@ -14668,7 +14382,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
                                       type="button"
                                       disabled={protegido}
                                       aria-expanded={permisosPanel?.id === u.id}
-                                      title={protegido ? 'Sólo un superadmin puede modificar la cuenta de un superadmin' : 'Elegir qué módulos ve y si es del área de Auditoría'}
+                                      title={protegido ? 'Sólo un superadmin puede modificar la cuenta de un superadmin' : 'Elegir qué módulos ve'}
                                       onClick={() => {
                                         setPermisosPanel(prev => prev?.id === u.id ? null : { id: u.id, draft: { modulos: u.modulos ?? null, areaAuditoria: u.area_auditoria === true } });
                                         setResetFeedback(null);
@@ -14678,11 +14392,6 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
                                     >
                                       <Eye className="h-3.5 w-3.5 flex-shrink-0 text-slate-400" />
                                       <span className="truncate flex-1">{resumenModulos(u.modulos)}</span>
-                                      {u.area_auditoria && (
-                                        <span className="inline-flex items-center gap-0.5 rounded-full bg-cyan-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-cyan-800 flex-shrink-0">
-                                          <ClipboardCheck className="h-2.5 w-2.5" /> Auditoría
-                                        </span>
-                                      )}
                                     </button>
                                   </div>
 
@@ -18637,8 +18346,6 @@ return (
               </div>
             )}
 
-            {/* ── AUDITORÍA ────────────────────────────────────────────────────── */}
-            {activeTab === 'auditoria' && <Auditoria user={user} />}
             {activeTab === 'ppi' && <PPI user={user} />}
 
             {/* ── REPORTES ─────────────────────────────────────────────────────── */}

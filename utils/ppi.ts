@@ -37,6 +37,25 @@ export const SITUACIONES = [
   'Pendiente de autorización',
 ] as const;
 
+/** El color de cada situación fija en la lista para elegir. */
+export const COLOR_PUNTO_SITUACION: Record<(typeof SITUACIONES)[number], string> = {
+  'Vigente': '#10B981',
+  'En proceso de registro': '#0EA5E9',
+  'Pendiente de captura': '#F59E0B',
+  'Pendiente de elaboración': '#F97316',
+  'Pendiente de autorización': '#8B5CF6',
+};
+
+/** Mensaje si el nombre de una situación nueva no sirve; null si está bien. */
+export const validarSituacion = (nombre: string): string | null => {
+  const n = nombre.replace(/\s+/g, ' ').trim();
+  if (n.length < 2) return 'Escribe el nombre de la opción.';
+  if (n.length > 60) return 'Máximo 60 caracteres.';
+  const k = n.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (k === 'todas' || k === 'sin situacion') return `"${n}" ya se usa en los filtros. Escribe otro nombre.`;
+  return null;
+};
+
 export const CAPITULOS = ['5000', '6000', '5000/6000', '6000/5000'] as const;
 
 export type CampoMonto =
