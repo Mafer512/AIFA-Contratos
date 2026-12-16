@@ -3,7 +3,7 @@
 // Vistas por persona (profiles.modulos): quién ve qué, a dónde se le manda
 // cuando no puede ver lo que se abrió y cómo se guarda la lista.
 import {
-  TODAS_LAS_VISTAS, puedeVer, normalizarModulos, resumenModulos, vistaActual, destinoDeVista, primeraVista,
+  TODAS_LAS_VISTAS, puedeVer, normalizarModulos, resumenModulos, vistaActual, destinoDeVista, primeraVista, vistasDeInicio,
 } from '../utils/vistas.ts';
 
 let fallos = 0;
@@ -41,8 +41,16 @@ ok('ida y vuelta de cada vista', TODAS_LAS_VISTAS.every((v) => {
 }), true);
 
 console.log('\n=== Primera pantalla ===');
-ok('sin lista: 2025 Resumen, como antes', primeraVista(null), '2025.resumen');
-ok('con responsable: Mis servicios 2026, como antes', primeraVista(null, ['2026.mis']), '2026.mis');
+const inicio = (modulos, conServicios, anio) => primeraVista(modulos, vistasDeInicio(conServicios, new Date(anio, 11, 16)));
+ok('abre en el Resumen del año en curso', inicio(null, false, 2026), '2026.resumen');
+ok('con servicios asignados: Mis servicios del año', inicio(null, true, 2026), '2026.mis');
+ok('en 2027 cambia solo', [inicio(null, false, 2027), inicio(null, true, 2027)], ['2027.resumen', '2027.mis']);
+ok('1 de enero de 2027 ya es 2027', primeraVista(null, vistasDeInicio(false, new Date(2027, 0, 1))), '2027.resumen');
+ok('2028 sin módulo: el más reciente', inicio(null, false, 2028), '2027.resumen');
+ok('sin Resumen: otra vista del año antes que 2025', inicio(['2025.resumen', '2026.gantt'], false, 2026), '2026.gantt');
+ok('lo pasado va al final', inicio(['2025.resumen', 'ppi'], false, 2026), 'ppi');
+ok('sólo 2025: entra a 2025', inicio(['2025.estatus'], false, 2026), '2025.estatus');
+ok('sin vistas: ninguna al abrir', inicio([], true, 2026), null);
 ok('con una sola vista entra directo a ella', primeraVista(['ppi'], ['2026.mis']), 'ppi');
 ok('quien sólo tenía Auditoría: sin vistas', [primeraVista(['auditoria']), resumenModulos(['auditoria'])], [null, 'Ninguna vista']);
 ok('le quitaron Pagos: otra de 2026', primeraVista(['2025.resumen', '2026.gantt'], ['2026.mis', '2026.resumen', '2026.estatus', '2026.pagos', '2026.gantt']), '2026.gantt');

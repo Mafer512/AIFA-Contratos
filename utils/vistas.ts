@@ -130,3 +130,20 @@ export const destinoDeVista = (vista: string): { tab: string; anioView?: string;
  */
 export const primeraVista = (modulos: readonly string[] | null | undefined, preferidas: string[] = []): string | null =>
   [...preferidas, ...TODAS_LAS_VISTAS].find((v) => TODAS_LAS_VISTAS.includes(v) && puedeVer(modulos, v)) ?? null;
+
+/**
+ * En qué orden buscar la pantalla con la que abre el tablero: el Resumen del
+ * año en curso ("Mis servicios" para quien tiene servicios asignados), lo demás
+ * de ese año, el resto y, hasta el final, los años que ya pasaron. Si el año en
+ * curso todavía no tiene módulo, cuenta el más reciente que haya.
+ */
+export const vistasDeInicio = (conServicios: boolean, hoy: Date = new Date()): string[] => {
+  const anios = GRUPOS_VISTAS.map((g) => Number(g.id)).filter((a) => a > 0);
+  const anio = Math.max(...anios.filter((a) => a <= hoy.getFullYear()), Math.min(...anios));
+  const anioDe = (v: string) => Number(v.split('.')[0]);
+  const delAnio = TODAS_LAS_VISTAS.filter((v) => anioDe(v) === anio);
+  const pasadas = TODAS_LAS_VISTAS.filter((v) => anioDe(v) < anio);
+  const resto = TODAS_LAS_VISTAS.filter((v) => !delAnio.includes(v) && !pasadas.includes(v));
+  const primero = [...(conServicios ? [`${anio}.mis`] : []), `${anio}.resumen`];
+  return [...new Set([...primero, ...delAnio, ...resto, ...pasadas])];
+};

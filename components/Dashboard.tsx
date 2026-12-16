@@ -54,7 +54,7 @@ import {
 } from '../utils/contratosExtra';
 import { limpiarConvocatoria, convocatoriasDe, tituloConvocatoria, FECHAS_CONVOCATORIA, type Convocatoria } from '../utils/convocatorias';
 import SelectorPermisos, { type Permisos } from './PermisosVistas';
-import { puedeVer, primeraVista, destinoDeVista, vistaActual, resumenModulos, normalizarModulos, GRUPOS_VISTAS } from '../utils/vistas';
+import { puedeVer, primeraVista, vistasDeInicio, destinoDeVista, vistaActual, resumenModulos, normalizarModulos, GRUPOS_VISTAS } from '../utils/vistas';
 import { estadoServicio, duracionesTipicas, valoresPrevios, INDICE_ADJUDICADO } from '../utils/avanceFase';
 import { tipoContratacionDe, ETIQUETAS_CALENDARIO_2027, siguienteFolio } from '../utils/servicio2027';
 import {
@@ -1061,11 +1061,12 @@ interface DashboardProps {
 }
 
 const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
-  // Quien tiene servicios asignados entra directo a su bandeja de 2026.
+  // Se abre en el Resumen del año en curso; quien tiene servicios asignados
+  // entra directo a su bandeja de ese año.
   // La primera pantalla sale de las vistas que la persona puede ver
   // (profiles.modulos). Sin ninguna, 'sinVistas' muestra el aviso.
   const [destinoInicial] = useState(() => {
-    const v = primeraVista(user.modulos, user.responsable ? ['2026.mis'] : []);
+    const v = primeraVista(user.modulos, vistasDeInicio(!!user.responsable));
     return v ? destinoDeVista(v) : null;
   });
   const ve = useCallback((vista: string) => puedeVer(user.modulos, vista), [user.modulos]);
@@ -5638,9 +5639,13 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
   // regresa al inicio.
   useEffect(() => {
     if (!isAdmin && (activeTab === 'history' || activeTab === 'accesos')) {
-      setActiveTab('overview');
+      const v = primeraVista(user.modulos, vistasDeInicio(!!user.responsable));
+      const d = v ? destinoDeVista(v) : { tab: 'sinVistas' };
+      setActiveTab(d.tab);
+      if (d.anioView) setActiveAnioView(d.anioView as typeof activeAnioView);
+      if (d.reportesView) setActiveReportesView(d.reportesView as typeof activeReportesView);
     }
-  }, [isAdmin, activeTab]);
+  }, [isAdmin, activeTab, user.modulos, user.responsable]);
 
   // Nadie se queda en una vista que no tiene permitida, llegue por el menú,
   // por un enlace dentro de otra pantalla o porque se la quitaron: se le lleva
@@ -5649,13 +5654,13 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
     const actual = vistaActual(activeTab, activeAnioView, activeReportesView);
     if (actual === null || ve(actual)) return;
     const grupo = GRUPOS_VISTAS.find((g) => g.vistas.some((v) => v.id === actual) || actual.startsWith(`${g.id}.`));
-    const destino = primeraVista(user.modulos, grupo ? grupo.vistas.map((v) => v.id) : []);
+    const destino = primeraVista(user.modulos, [...(grupo ? grupo.vistas.map((v) => v.id) : []), ...vistasDeInicio(!!user.responsable)]);
     if (!destino) { setActiveTab('sinVistas'); return; }
     const d = destinoDeVista(destino);
     setActiveTab(d.tab);
     if (d.anioView) setActiveAnioView(d.anioView as typeof activeAnioView);
     if (d.reportesView) setActiveReportesView(d.reportesView as typeof activeReportesView);
-  }, [activeTab, activeAnioView, activeReportesView, ve, user.modulos]);
+  }, [activeTab, activeAnioView, activeReportesView, ve, user.modulos, user.responsable]);
 
   const handleSidebarSelection = (tabId: string) => {
     setActiveTab(tabId);
