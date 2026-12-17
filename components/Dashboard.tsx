@@ -47,6 +47,7 @@ import { ANIOS_GUIA } from '../utils/guiaMisServicios';
 import Pagos2027, { type GuardadoPagos } from './Pagos2027';
 import Documentos2027 from './Documentos2027';
 import { revisoSugerido, type Documento2027, type PersonaDoc } from '../utils/documentos2027';
+import { MESES_PAGO, importeVisible, mesDeColumna, normalizarFila, resolverEdicion, textoPegado, totalesPorCorregir, type TipoColumna } from '../utils/pagos2026';
 import { aNumero, montoContrato, COLUMNA_MAXIMO, type PagoMes, type ContratoPagos } from '../utils/pagos2027';
 import {
   limpiarContratoExtra, contratosExtraDe, terminoConExtras, tienePagos, pagadoDe, tituloContrato, FECHAS_CONTRATO_EXTRA,
@@ -1121,6 +1122,30 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
     [anioActivo]
   );
   const [pagos2026Data, setPagos2026Data] = useState<Record<string, any>[]>([]);
+  // Pagos 2026 se captura celda por celda y deprisa: las reglas se calculan con
+  // estas filas, siempre al día, y no con las del último dibujado de la tabla.
+  const pagosFilasRef = useRef<Record<string, any>[]>([]);
+  /** Última versión confirmada por la base, por id: a ella se regresa si un guardado falla. */
+  const pagosConfirmadasRef = useRef(new Map<any, Record<string, any>>());
+  /** Un guardado a la vez por fila, en el orden en que se capturó. */
+  const pagosColaRef = useRef(new Map<any, Promise<unknown>>());
+  /** Celdas con un guardado en camino ("id|columna" → número de edición). */
+  const pagosEnCaminoRef = useRef(new Map<string, number>());
+  const pagosEdicionRef = useRef(0);
+  const [pagosPorGuardar, setPagosPorGuardar] = useState(0);
+  const [pagosGuardadoA, setPagosGuardadoA] = useState<Date | null>(null);
+
+  const cambiarPagos2026 = useCallback((cambio: React.SetStateAction<Record<string, any>[]>) => {
+    pagosFilasRef.current = typeof cambio === 'function' ? cambio(pagosFilasRef.current) : cambio;
+    setPagos2026Data(pagosFilasRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (!pagosPorGuardar) return;
+    const avisar = (e: BeforeUnloadEvent) => { e.preventDefault(); };
+    window.addEventListener('beforeunload', avisar);
+    return () => window.removeEventListener('beforeunload', avisar);
+  }, [pagosPorGuardar]);
   const [pagos2026ExpandedMonths, setPagos2026ExpandedMonths] = useState<Set<string>>(new Set());
   const [paasData, setPaasData] = useState<PaasItem[]>([]);
   const [paaas2026Data, setPaaas2026Data] = useState<Record<string, any>[]>([]);
@@ -2213,6 +2238,8 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
     recordId: string | number | null | undefined;
     before: Record<string, any> | null;
     after: Record<string, any> | null;
+    /** En guardados por lote el historial se recarga una vez, al final. */
+    sinRecargar?: boolean;
   }
 
   const fetchChangeHistory = useCallback(async () => {
@@ -2250,7 +2277,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
     }
   }, [user.role]);
 
-  const logChange = useCallback(async ({ table, action, recordId, before, after }: LogChangeParams) => {
+  const logChange = useCallback(async ({ table, action, recordId, before, after, sinRecargar }: LogChangeParams) => {
     if (!historyAvailableRef.current) return;
     try {
       const previousData = sanitizeRecord(before);
@@ -2281,7 +2308,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
         return;
       }
 
-      await fetchChangeHistory();
+      if (!sinRecargar) await fetchChangeHistory();
     } catch (err) {
       console.error('Error logging change history:', err);
     }
@@ -3849,60 +3876,17 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
           return strA.localeCompare(strB, undefined, { numeric: true });
         });
 
-        // ── Normalize pagos rows ────────────────────────────────────────
-        // 1. Convert any string values stored with $ signs to numbers (e.g. "$891,784.84" → 891784.84)
-        // 2. Derive parent month total from sub-columns when parent is null / 0
-        //    (happens when sub-columns were filled directly without running Recalcular)
-        const pN = (v: any): number => {
-          if (v === null || v === undefined || v === '') return 0;
-          if (typeof v === 'number') return isNaN(v) ? 0 : v;
-          return parseFloat(String(v).replace(/[$,\s]/g, '')) || 0;
-        };
-        const MONTH_NORM_DEFS: Array<{ parent: string; prevKey: string; corrKey: string; notaKey: string }> = [
-          { parent: 'Ene.', prevKey: 'Ene. Preventivos', corrKey: 'Ene. Correctivos', notaKey: 'Ene. Nota de Crédito' },
-          { parent: 'Feb.', prevKey: 'Feb. Preventivos', corrKey: 'Feb. Correctivos', notaKey: 'Feb. Nota de Crédito' },
-          { parent: 'Mar.', prevKey: 'Mar. Preventivos', corrKey: 'Mar. Correctivos', notaKey: 'Mar. Nota de Crédito' },
-          { parent: 'Abr.', prevKey: 'Abr. Preventivos', corrKey: 'Abr. Correctivos', notaKey: 'Abr. Nota de Crédito' },
-          { parent: 'May.', prevKey: 'May. Preventivos', corrKey: 'May. Correctivos', notaKey: 'May. Nota de Crédito' },
-          { parent: 'Jun.', prevKey: 'Jun. Preventivos', corrKey: 'Jun. Correctivos', notaKey: 'Jun. Nota de Crédito' },
-          { parent: 'Jul.', prevKey: 'Jul. Preventivos', corrKey: 'Jul. Correctivos', notaKey: 'Jul. Nota de Crédito' },
-          { parent: 'Ago.', prevKey: 'Ago. Preventivos', corrKey: 'Ago. Correctivos', notaKey: 'Ago. Nota de Crédito' },
-          { parent: 'Sept.', prevKey: 'Sept. Preventivos', corrKey: 'Sept. Correctivos', notaKey: 'Sept. Nota de Crédito' },
-          { parent: 'Oct.', prevKey: 'Oct. Preventivos', corrKey: 'Oct. Correctivos', notaKey: 'Oct. Nota de Crédito' },
-          { parent: 'Nov.', prevKey: 'Nov. Preventivos', corrKey: 'Nov. Correctivos', notaKey: 'Nov. Nota de Crédito' },
-          { parent: 'Dic.', prevKey: 'Dic. Preventivos', corrKey: 'Dic. Correctivos', notaKey: 'Dic. Nota de Crédito' },
-        ];
-        const normalizedData = sortedData.map((row) => {
-          const r: Record<string, any> = { ...row };
-          const rowKeys = Object.keys(r);
-          // Step 1: parse $ strings to numbers for ALL month-related columns
-          rowKeys.forEach(k => {
-            if (typeof r[k] === 'string' && r[k].includes('$')) {
-              const parsed = parseFloat(r[k].replace(/[$,\s]/g, ''));
-              if (!isNaN(parsed)) r[k] = parsed;
-            }
-          });
-          // Step 2: derive parent totals from sub-columns ONLY when parent is strictly
-          // absent (null/undefined). A stored 0 means the user intentionally cleared it
-          // and must NOT be re-inflated.
-          MONTH_NORM_DEFS.forEach(({ parent, prevKey, corrKey, notaKey }) => {
-            if (!(parent in r)) return; // column doesn't exist in this table
-            // Only re-derive if parent has never been set (null/undefined/empty string).
-            // If parent is 0 or any number, it was explicitly saved — leave it alone.
-            const rawParent = r[parent];
-            if (rawParent !== null && rawParent !== undefined && rawParent !== '') return;
-            // Find sub-columns by exact name first, then by fuzzy match as fallback
-            const findKey = (exact: string, frag: string) =>
-              exact in r ? exact : rowKeys.find(k => k !== parent && k.toLowerCase().includes(frag));
-            const pk = findKey(prevKey, 'preventivo');
-            const ck = findKey(corrKey, 'correctivo');
-            const nk = findKey(notaKey, 'nota de cr');
-            const derived = pN(pk ? r[pk] : 0) + pN(ck ? r[ck] : 0) - pN(nk ? r[nk] : 0);
-            if (derived > 0) r[parent] = derived;
+        const filas = sortedData.map(normalizarFila);
+        pagosConfirmadasRef.current = new Map(filas.map((f) => [f.id, f]));
+        // Lo que todavía se está guardando no se pisa con lo que acaba de llegar.
+        const locales = new Map(pagosFilasRef.current.map((f) => [f.id, f]));
+        cambiarPagos2026(filas.map((f) => {
+          const r: Record<string, any> = { ...f };
+          Object.keys(r).forEach((c) => {
+            if (pagosEnCaminoRef.current.has(`${f.id}|${c}`)) r[c] = locales.get(f.id)?.[c];
           });
           return r;
-        });
-        setPagos2026Data(normalizedData);
+        }));
       }
     } catch (err) {
       console.error("Exception fetching pagos (anio=2026):", err);
@@ -10244,202 +10228,124 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
     }
   }, [isSavingResponsable, newResponsableForm, combinedResponsableProfiles, anioActivo, guardarPersonaOrganigrama]);
 
-  const handlePagos2026CellEdit = async (row: Record<string, any>, col: string, val: any) => {
-    const PARENT_MONTHS = new Set(['Ene.', 'Feb.', 'Mar.', 'Abr.', 'May.', 'Jun.', 'Jul.', 'Ago.', 'Sept.', 'Oct.', 'Nov.', 'Dic.']);
-
-    // If user clears a parent month column, also clear its sub-columns so the
-    // value doesn't get re-derived from Preventivos/Correctivos on next reload.
-    const isEmptyVal = val === null || val === undefined || val === '' || val === 0;
-    if (PARENT_MONTHS.has(col) && isEmptyVal) {
-      const colNormParent = col.toLowerCase().replace(/\./g, ''); // 'Ago.' → 'ago'
-      const isThisParent = (c: string) => {
-        const cl = c.toLowerCase();
-        return cl.includes(colNormParent) || (colNormParent === 'sept' && cl.includes('sep'));
-      };
-      const allRowKeys = Object.keys(row);
-      const subCols = allRowKeys.filter(c =>
-        c !== col && isThisParent(c) &&
-        (c.toLowerCase().includes('preventivo') || c.toLowerCase().includes('correctivo') ||
-          (c.toLowerCase().includes('nota') && (c.toLowerCase().includes('credito') || c.toLowerCase().includes('crédito'))))
-      );
-      // Clear parent + all sub-columns in one batch
-      // Build the full cleared row and update local state once (avoids each parallel
-      // setData call overwriting the others with the original row snapshot).
-      const colsToClear = [col, ...subCols];
-      // Parent month column is stored as 0 (not null) so the fetch-normalization
-      // recognises it as an intentional clear and does NOT re-derive it from sub-cols.
-      // Sub-columns are stored as null (they have no re-derivation risk).
-      const storedClearedValue = (c: string) => PARENT_MONTHS.has(c) ? 0 : null;
-      const clearedRow = colsToClear.reduce<Record<string, any>>(
-        (acc, c) => ({ ...acc, [c]: storedClearedValue(c) }), { ...row }
-      );
-      setPagos2026Data((prev) =>
-        prev.map((entry) => (entry['id'] === row['id'] ? clearedRow : entry))
-      );
-      // Fire all Supabase updates in parallel
-      const clearErrors: string[] = [];
-      await Promise.all(
-        colsToClear.map(async (c) => {
-          if (!requireManagePermission()) return;
-          const currentVal = row[c];
-          const targetVal = storedClearedValue(c);
-          if (deepEqual(currentVal === undefined ? null : currentVal, targetVal)) return; // already at target
-          try {
-            const { data: savedRows, error } = await supabase
-              .from('pagos')
-              .update({ [c]: targetVal })
-              .eq('id', row['id'])
-              .select();
-            if (error) { clearErrors.push(`${c}: ${error.message}`); return; }
-            if (!savedRows || savedRows.length === 0) {
-              clearErrors.push(`${c}: UPDATE sin efecto (sin permisos?)`);
-              return;
-            }
-            // Verify DB stored the target value
-            const dbVal = savedRows[0][c];
-            if (!deepEqual(dbVal, targetVal)) {
-              clearErrors.push(`${c}: valor en DB es ${dbVal} en vez de ${targetVal}`);
-            } else {
-              await logChange({
-                table: 'pagos',
-                action: 'UPDATE',
-                recordId: row['id'],
-                before: { [c]: currentVal },
-                after: { [c]: targetVal },
-              });
-            }
-          } catch (err: any) {
-            clearErrors.push(`${c}: ${err?.message ?? 'Error desconocido'}`);
-          }
-        })
-      );
-      if (clearErrors.length > 0) {
-        console.error('Errores al limpiar columnas del mes:', clearErrors);
-        alert(`Algunos valores no se pudieron eliminar:\n${clearErrors.join('\n')}`);
+  /**
+   * Guarda varias columnas de una fila de Pagos 2026 en una sola escritura.
+   * Devuelve null si quedó guardado o, si no, el motivo en palabras.
+   */
+  const guardarPagos2026 = (id: any, cambios: Record<string, any>, sinRecargar = false): Promise<string | null> => {
+    const columnas = Object.keys(cambios);
+    const edicion = ++pagosEdicionRef.current;
+    const llave = (c: string) => `${id}|${c}`;
+    const vigente = (c: string) => pagosEnCaminoRef.current.get(llave(c)) === edicion;
+    const poner = (valores: Record<string, any>) =>
+      cambiarPagos2026((prev) => prev.map((f) => (f.id === id ? { ...f, ...valores } : f)));
+    const escribir = async (valores: Record<string, any>) => {
+      const enviar = () => supabase.from('pagos').update(valores).eq('id', id).select();
+      let r = await enviar();
+      // Un corte breve de red no debe costarle la captura a nadie.
+      if (r.error && /fetch|network/i.test(r.error.message)) {
+        await new Promise((listo) => setTimeout(listo, 1200));
+        r = await enviar();
       }
-      // Rectificación: vuelve a leer desde la DB para confirmar el estado real
-      await fetchPagos2026Data();
-      return;
-    }
+      if (r.error) throw r.error;
+      if (!r.data?.length) throw new Error('SIN_EFECTO');
+      return normalizarFila(r.data[0]);
+    };
 
-    // Save the edited column first
-    await handleGenericCellEdit('pagos', row, col, val, setPagos2026Data, pagos2026Data);
+    columnas.forEach((c) => pagosEnCaminoRef.current.set(llave(c), edicion));
+    setPagosPorGuardar((n) => n + 1);
+    poner(cambios);
 
-    // Auto-compute the parent month total when a sub-column is edited
-    const colNormL = col.toLowerCase();
-    const isPreventivos = colNormL.includes('preventivo');
-    const isCorrectivos = colNormL.includes('correctivo');
-    const isNotaCreditoCol = colNormL.includes('nota') && (colNormL.includes('credito') || colNormL.includes('crédito'));
+    const tarea = (pagosColaRef.current.get(id) ?? Promise.resolve()).then(async () => {
+      const antes = pagosConfirmadasRef.current.get(id) ?? {};
+      try {
+        let fila = await escribir(cambios);
+        // Si alguien más capturó otra parte del mismo mes, el importe se ajusta
+        // con lo que de verdad quedó en la base.
+        const meses = MESES_PAGO.filter((m) => [m.total, m.preventivos, m.correctivos, m.nota].some((c) => c in cambios));
+        const ajuste = Object.fromEntries(totalesPorCorregir(fila, meses).map((t) => [t.mes.total, t.despues]));
+        if (Object.keys(ajuste).length) fila = await escribir(ajuste);
 
-    if (isPreventivos || isCorrectivos || isNotaCreditoCol) {
-      // Map each month abbreviation to fragments used to detect its columns
-      const monthMap: Array<{ key: string; fragments: string[] }> = [
-        { key: 'Ene.', fragments: ['ene.', 'enero'] },
-        { key: 'Feb.', fragments: ['feb.', 'febrero'] },
-        { key: 'Mar.', fragments: ['mar.', 'marzo'] },
-        { key: 'Abr.', fragments: ['abr.', 'abril'] },
-        { key: 'May.', fragments: ['may.', 'mayo'] },
-        { key: 'Jun.', fragments: ['jun.', 'junio'] },
-        { key: 'Jul.', fragments: ['jul.', 'julio'] },
-        { key: 'Ago.', fragments: ['ago.', 'agosto'] },
-        { key: 'Sept.', fragments: ['sept.', 'sep.', 'septiembre'] },
-        { key: 'Oct.', fragments: ['oct.', 'octubre'] },
-        { key: 'Nov.', fragments: ['nov.', 'noviembre'] },
-        { key: 'Dic.', fragments: ['dic.', 'diciembre'] },
-      ];
+        pagosConfirmadasRef.current.set(id, fila);
+        const tocadas = Array.from(new Set([...columnas, ...meses.flatMap((m) => [m.total, m.preventivos, m.correctivos, m.nota])]));
+        poner(Object.fromEntries(
+          tocadas.filter((c) => c in fila && (vigente(c) || !pagosEnCaminoRef.current.has(llave(c)))).map((c) => [c, fila[c]])));
+        setPagosGuardadoA(new Date());
 
-      const monthEntry = monthMap.find(({ fragments }) => fragments.some(f => colNormL.includes(f)));
-      const parentMonthKey = monthEntry ? pagos2026TableColumns.find(c => c === monthEntry.key) : null;
-
-      if (monthEntry && parentMonthKey) {
-        // Find sibling sub-columns for this month
-        const isThisMonth = (c: string) => monthEntry.fragments.some(f => c.toLowerCase().includes(f));
-        const prevColKey = pagos2026TableColumns.find(c => isThisMonth(c) && c.toLowerCase().includes('preventivo'));
-        const corrColKey = pagos2026TableColumns.find(c => isThisMonth(c) && c.toLowerCase().includes('correctivo'));
-        const notaColKey = pagos2026TableColumns.find(c => isThisMonth(c) && c.toLowerCase().includes('nota'));
-
-        const parseNum = (v: any): number => {
-          if (v === null || v === undefined || v === '') return 0;
-          if (typeof v === 'number') return isNaN(v) ? 0 : v;
-          const n = parseFloat(String(v).replace(/[$,\s]/g, ''));
-          return isNaN(n) ? 0 : n;
-        };
-
-        // Build row with the newly edited value applied so totals are correct
-        const parsedNewVal = parseNum(val);
-        const updatedRow = { ...row, [col]: parsedNewVal };
-
-        const prevVal = parseNum(prevColKey ? updatedRow[prevColKey] : 0);
-        const corrVal = parseNum(corrColKey ? updatedRow[corrColKey] : 0);
-        const notaVal = parseNum(notaColKey ? updatedRow[notaColKey] : 0);
-        const monthTotal = prevVal + corrVal - notaVal;
-
-        // Save the computed total to the parent month column
-        await handleGenericCellEdit('pagos', updatedRow, parentMonthKey, monthTotal, setPagos2026Data, pagos2026Data);
+        const registradas = Object.keys({ ...cambios, ...ajuste });
+        void logChange({
+          table: 'pagos',
+          action: 'UPDATE',
+          recordId: id,
+          before: Object.fromEntries(registradas.map((c) => [c, antes[c] ?? null])),
+          after: Object.fromEntries(registradas.map((c) => [c, fila[c] ?? null])),
+          sinRecargar,
+        });
+        return null;
+      } catch (err: any) {
+        console.error('Error guardando pagos:', err);
+        const confirmada = pagosConfirmadasRef.current.get(id) ?? {};
+        poner(Object.fromEntries(columnas.filter(vigente).map((c) => [c, confirmada[c] ?? null])));
+        const detalle = String(err?.message ?? '');
+        if (detalle === 'SIN_EFECTO' || err?.code === '42501' || /jwt/i.test(detalle)) {
+          return 'La base no aceptó el cambio: tu sesión terminó o tu cuenta no tiene permiso para capturar. Cierra sesión, vuelve a entrar e inténtalo de nuevo.';
+        }
+        if (/fetch|network/i.test(detalle)) return 'No hay conexión con la base. Revisa tu internet e inténtalo de nuevo.';
+        return `La base respondió: ${detalle || 'error desconocido'}`;
+      } finally {
+        columnas.filter(vigente).forEach((c) => pagosEnCaminoRef.current.delete(llave(c)));
+        setPagosPorGuardar((n) => n - 1);
       }
-    }
-
-    // Rectificación: vuelve a leer desde la DB para confirmar el estado real tras cualquier modificación
-    await fetchPagos2026Data();
+    });
+    pagosColaRef.current.set(id, tarea);
+    return tarea;
   };
 
-  const handleRecalcPagos2026AllTotals = useCallback(async () => {
+  /** Edita una celda. Devuelve false si no se aceptó y hay que regresar lo que decía. */
+  const handlePagos2026CellEdit = async (row: Record<string, any>, col: string, val: any, tipo: TipoColumna): Promise<boolean> => {
+    if (!requireManagePermission()) return false;
+
+    // El ID lo sigue guardando la edición general, que cuida que no se repita la llave.
+    if (col.toLowerCase() === 'id') {
+      await handleGenericCellEdit('pagos', row, col, val, cambiarPagos2026, pagosFilasRef.current);
+      await fetchPagos2026Data();
+      return true;
+    }
+
+    const fila = pagosFilasRef.current.find((f) => f.id === row.id) ?? row;
+    const edicion = resolverEdicion(fila, col, val, tipo);
+    if (edicion.tipo === 'nada') return false;
+    if (edicion.tipo === 'rechazo') { alert(edicion.mensaje); return false; }
+    if (edicion.pregunta && !window.confirm(edicion.pregunta)) return false;
+
+    const motivo = await guardarPagos2026(fila.id, edicion.cambios);
+    if (motivo) alert(`No se guardó ${humanizeKey(col)}${val === '' || typeof val === 'boolean' ? '' : ` (${val})`}. Se dejó el valor anterior.\n\n${motivo}`);
+    return true;
+  };
+
+  const handleRecalcPagos2026AllTotals = async () => {
     if (!requireManagePermission()) return;
-    const monthMap: Array<{ key: string; fragments: string[] }> = [
-      { key: 'Ene.', fragments: ['ene.', 'enero'] },
-      { key: 'Feb.', fragments: ['feb.', 'febrero'] },
-      { key: 'Mar.', fragments: ['mar.', 'marzo'] },
-      { key: 'Abr.', fragments: ['abr.', 'abril'] },
-      { key: 'May.', fragments: ['may.', 'mayo'] },
-      { key: 'Jun.', fragments: ['jun.', 'junio'] },
-      { key: 'Jul.', fragments: ['jul.', 'julio'] },
-      { key: 'Ago.', fragments: ['ago.', 'agosto'] },
-      { key: 'Sept.', fragments: ['sept.', 'sep.', 'septiembre'] },
-      { key: 'Oct.', fragments: ['oct.', 'octubre'] },
-      { key: 'Nov.', fragments: ['nov.', 'noviembre'] },
-      { key: 'Dic.', fragments: ['dic.', 'diciembre'] },
-    ];
-    const parseNum = (v: any): number => {
-      if (v === null || v === undefined || v === '') return 0;
-      if (typeof v === 'number') return isNaN(v) ? 0 : v;
-      const n = parseFloat(String(v).replace(/[$,\s]/g, ''));
-      return isNaN(n) ? 0 : n;
-    };
-    const pk = 'id';
-    const updates: Array<{ rowId: any; col: string; val: number }> = [];
-    for (const row of pagos2026Data) {
-      for (const monthEntry of monthMap) {
-        const parentKey = pagos2026TableColumns.find(c => c === monthEntry.key);
-        if (!parentKey) continue;
-        const isThisMonth = (c: string) => monthEntry.fragments.some(f => c.toLowerCase().includes(f));
-        const prevCol = pagos2026TableColumns.find(c => isThisMonth(c) && c.toLowerCase().includes('preventivo'));
-        const corrCol = pagos2026TableColumns.find(c => isThisMonth(c) && c.toLowerCase().includes('correctivo'));
-        const notaCol = pagos2026TableColumns.find(c => isThisMonth(c) && c.toLowerCase().includes('nota'));
-        const total = parseNum(prevCol ? row[prevCol] : 0) + parseNum(corrCol ? row[corrCol] : 0) - parseNum(notaCol ? row[notaCol] : 0);
-        if (parseNum(row[parentKey]) !== total) {
-          updates.push({ rowId: row[pk], col: parentKey, val: total });
-        }
-      }
-    }
-    if (!updates.length) { alert('Todos los totales ya están al día.'); return; }
-    try {
-      await Promise.all(
-        updates.map(({ rowId, col, val }) =>
-          supabase.from('pagos').update({ [col]: val }).eq(pk, rowId)
-        )
-      );
-      // Update local state
-      setPagos2026Data(prev => prev.map(row => {
-        const rowUpdates = updates.filter(u => u.rowId === row[pk]);
-        if (!rowUpdates.length) return row;
-        return rowUpdates.reduce((acc, u) => ({ ...acc, [u.col]: u.val }), { ...row });
-      }));
-      alert(`Se actualizaron ${updates.length} totales de meses.`);
-    } catch (err: any) {
-      console.error('Error al recalcular totales:', err);
-      alert('Error al guardar los totales. Revisa la consola.');
-    }
-  }, [pagos2026Data, pagos2026TableColumns, requireManagePermission]);
+    const porFila = pagosFilasRef.current
+      .map((fila) => ({ fila, totales: totalesPorCorregir(fila) }))
+      .filter(({ totales }) => totales.length > 0);
+    const cuantos = porFila.reduce((n, { totales }) => n + totales.length, 0);
+    if (!cuantos) { alert('Todos los importes mensuales coinciden con su desglose. No hay nada que corregir.'); return; }
+
+    const lineas = porFila.flatMap(({ fila, totales }) => {
+      const nombre = String(fila['No. Contrato'] ?? '').trim() || `ID ${fila.id}`;
+      return totales.map((t) => `• ${nombre}, ${t.mes.nombre}: de ${formatCurrency(t.antes)} a ${formatCurrency(t.despues)}`);
+    });
+    const resto = lineas.length > 10 ? `\n…y ${lineas.length - 10} más.` : '';
+    if (!window.confirm(`Estos importes no coinciden con su desglose y se van a corregir:\n\n${lineas.slice(0, 10).join('\n')}${resto}\n\nLos meses capturados sin desglose no se tocan. ¿Continuar?`)) return;
+
+    const motivos = (await Promise.all(porFila.map(({ fila, totales }) =>
+      guardarPagos2026(fila.id, Object.fromEntries(totales.map((t) => [t.mes.total, t.despues])), true)
+    ))).filter((m): m is string => m !== null);
+    void fetchChangeHistory();
+    alert(motivos.length
+      ? `No se pudieron corregir ${motivos.length} de ${porFila.length} contratos.\n\n${motivos[0]}`
+      : `Listo: se corrigieron ${cuantos} importes mensuales.`);
+  };
 
   const handleAddPagos2026Row = useCallback(async () => {
     // If no columns detected yet, we try to insert empty object and rely on DB defaults/returning *
@@ -10464,7 +10370,8 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
       if (error) throw error;
       if (data) {
         const newRow = { ...template, ...data };
-        setPagos2026Data((prev) => [...prev, newRow]);
+        pagosConfirmadasRef.current.set(data.id, data);
+        cambiarPagos2026((prev) => [...prev, newRow]);
         setIsPagos2026Editing(true);
       }
     } catch (error: any) {
@@ -17371,7 +17278,7 @@ return (
                             type="button"
                             onClick={handleRecalcPagos2026AllTotals}
                             className="btn-primary flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-colors text-sm font-medium"
-                            title="Recalcular totales de meses: Preventivos + Correctivos − Nota de Crédito"
+                            title="Corrige los meses cuyo importe no coincide con Preventivos + Correctivos − Nota de Crédito. Antes te enseña la lista."
                           >
                             <RefreshCw className="h-4 w-4" />
                             Recalcular totales
@@ -17409,7 +17316,14 @@ return (
                             {loadingData ? (
                               <span className="flex items-center gap-2"><Loader2 className="h-3 w-3 animate-spin" /> Cargando...</span>
                             ) : (
-                              <span>{formatResultLabel(filteredPagos2026Data.length)}</span>
+                              <span className="flex items-center gap-3">
+                                {pagosPorGuardar > 0 ? (
+                                  <span role="status" className="flex items-center gap-1.5 text-amber-700"><Loader2 className="h-3 w-3 animate-spin" /> Guardando…</span>
+                                ) : pagosGuardadoA && isPagos2026Editing ? (
+                                  <span role="status" className="flex items-center gap-1.5 text-emerald-700"><CheckCircle2 className="h-3.5 w-3.5" /> Guardado {pagosGuardadoA.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}</span>
+                                ) : null}
+                                <span>{formatResultLabel(filteredPagos2026Data.length)}</span>
+                              </span>
                             )}
                           </div>
                         </div>
@@ -17540,30 +17454,9 @@ return (
                                         const isYearColumn = ['año', 'anio', 'year'].includes(column.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
                                         const numeric = !isBoolean && !isDate && !isIdColumn && !isYearColumn && (typeof rawValue === 'number' || shouldFormatAsCurrency(column));
 
-                                        // ── Effective display value for parent month columns ──────────
-                                        // Fix 1: values stored as "$891,784.84" string → parseFloat("$...") = NaN
-                                        // Fix 2: parent month column is null/0 but sub-columns (Preventivos,
-                                        //         Correctivos, Nota de Crédito) have values → derive the total
-                                        const _parseMonthNum = (v: any) => {
-                                          if (v === null || v === undefined || v === '') return 0;
-                                          if (typeof v === 'number') return isNaN(v) ? 0 : v;
-                                          return parseFloat(String(v).replace(/[$,\s]/g, '')) || 0;
-                                        };
-                                        const PARENT_MONTH_COLS = new Set(['Ene.', 'Feb.', 'Mar.', 'Abr.', 'May.', 'Jun.', 'Jul.', 'Ago.', 'Sept.', 'Oct.', 'Nov.', 'Dic.']);
-                                        let displayRawValue: any = rawValue;
-                                        if (numeric && PARENT_MONTH_COLS.has(column) && _parseMonthNum(rawValue) === 0) {
-                                          const abbr = column.toLowerCase().replace(/\./g, ''); // 'Feb.' → 'feb'
-                                          const _matchMo = (c: string) => { const cl = c.toLowerCase(); return cl.includes(abbr) || (abbr === 'sept' && cl.includes('sep')); };
-                                          const r = row as Record<string, any>;
-                                          // Use ALL keys in the row (not pagos2026TableColumns which omits
-                                          // collapsed sub-columns) so we find them even when month is collapsed
-                                          const allKeys = Object.keys(r);
-                                          const prevKey = allKeys.find(c => _matchMo(c) && c.toLowerCase().includes('preventivo'));
-                                          const corrKey = allKeys.find(c => _matchMo(c) && c.toLowerCase().includes('correctivo'));
-                                          const notaKey = allKeys.find(c => _matchMo(c) && (c.toLowerCase().includes('nota') || c.toLowerCase().includes('credito')));
-                                          const derived = _parseMonthNum(prevKey ? r[prevKey] : 0) + _parseMonthNum(corrKey ? r[corrKey] : 0) - _parseMonthNum(notaKey ? r[notaKey] : 0);
-                                          if (derived > 0) displayRawValue = derived;
-                                        }
+                                        // Mes sin importe guardado pero con desglose: se enseña la suma.
+                                        const displayRawValue: any = numeric ? importeVisible(row as Record<string, any>, column) : rawValue;
+                                        const tipoColumna: TipoColumna = isBoolean ? 'si_no' : isDate ? 'fecha' : numeric || mesDeColumna(column) ? 'importe' : 'texto';
 
                                         // Per-month accent palette (same as header)
                                         const cellMonthPalette: Record<string, string> = {
@@ -17595,7 +17488,7 @@ return (
                                               editingValue = String(rawValue);
                                             } else {
                                               editingValue = numeric
-                                                ? formatCurrency(rawValue, { includeSymbol: false })
+                                                ? formatCurrency(typeof displayRawValue === 'number' ? displayRawValue : rawValue, { includeSymbol: false })
                                                 : String(rawValue);
                                             }
                                           } else {
@@ -17653,7 +17546,7 @@ return (
                                                     onChange={(e) => {
                                                       const newVal = e.target.checked;
                                                       const valToSave = getBooleanSaveValue(rawValue, column, newVal);
-                                                      handlePagos2026CellEdit(row, column, valToSave);
+                                                      void handlePagos2026CellEdit(row, column, valToSave, tipoColumna);
                                                     }}
                                                   />
                                                 </div>
@@ -17663,8 +17556,16 @@ return (
                                                   aria-label={`Fecha ${humanizeKey(column)}`}
                                                   title={`Fecha ${humanizeKey(column)}`}
                                                   className="w-full bg-transparent text-center focus:outline-none focus:ring-2 focus:ring-[#0F4C3A]/40 rounded-sm py-0.5 cursor-pointer min-w-[140px]"
-                                                  value={dateInputValue}
-                                                  onChange={(e) => handlePagos2026CellEdit(row, column, e.target.value)}
+                                                  key={dateInputValue}
+                                                  defaultValue={dateInputValue}
+                                                  onBlur={(e) => {
+                                                    // Se guarda al salir: el año se teclea dígito por dígito.
+                                                    const campo = e.currentTarget;
+                                                    if (campo.validity.badInput) { campo.value = dateInputValue; return; }
+                                                    if (campo.value === dateInputValue) return;
+                                                    void handlePagos2026CellEdit(row, column, campo.value, tipoColumna)
+                                                      .then((aceptado) => { if (!aceptado) campo.value = dateInputValue; });
+                                                  }}
                                                   onClick={(e) => e.stopPropagation()}
                                                 />
                                               ) : (
@@ -17672,7 +17573,18 @@ return (
                                                   contentEditable
                                                   suppressContentEditableWarning
                                                   className={`inline-block w-full min-h-[1.5em] whitespace-pre-wrap break-words px-0.5 py-0.5 text-center focus:outline-none focus:ring-2 focus:ring-[#0F4C3A]/40 rounded-sm`}
-                                                  onBlur={(event) => handlePagos2026CellEdit(row, column, event.currentTarget.textContent ?? '')}
+                                                  onBlur={(event) => {
+                                                    // Salir de una celda sin cambiarla no guarda nada.
+                                                    const celda = event.currentTarget;
+                                                    const texto = celda.textContent ?? '';
+                                                    if (texto.trim() === editingValue.trim()) return;
+                                                    void handlePagos2026CellEdit(row, column, texto, tipoColumna)
+                                                      .then((aceptado) => { if (!aceptado) celda.textContent = editingValue; });
+                                                  }}
+                                                  onPaste={(event) => {
+                                                    event.preventDefault();
+                                                    document.execCommand('insertText', false, textoPegado(event.clipboardData.getData('text/plain')));
+                                                  }}
                                                   onKeyDown={(event) => {
                                                     if (event.key === 'Enter') {
                                                       event.preventDefault();

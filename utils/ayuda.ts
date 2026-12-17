@@ -776,7 +776,8 @@ export const TEMAS: Tema[] = [
         pasos: [
           'En **Pagos 2026 → Tabla** pulsa **Editar**.',
           'Haz clic en la celda, escribe el importe y pulsa Enter.',
-          'Pulsa **Recalcular totales** para actualizar el total de cada mes (Preventivos + Correctivos − Nota de Crédito).',
+          'Si abres un mes y capturas Preventivos, Correctivos o Nota de Crédito, el importe del mes se calcula solo. Arriba de la tabla dice **Guardado** cuando ya quedó.',
+          'Usa **Recalcular totales** sólo si un mes no coincide con su desglose: te enseña qué va a cambiar antes de guardarlo. Los meses sin desglose no se tocan.',
           'Para un contrato nuevo usa **Agregar fila**.',
         ],
         requiere: 'captura',
