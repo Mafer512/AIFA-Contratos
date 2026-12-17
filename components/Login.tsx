@@ -3,6 +3,7 @@ import { ArrowRight, Lock, Mail, AlertTriangle, CheckCircle, Key, Eye, EyeOff, S
 import { supabase } from '../services/supabaseClient';
 import { urlRetorno } from '../services/authLink';
 import { nieveDeBienvenida } from '../utils/nieve';
+import { correoDelEnlace, olvidarCorreoDelEnlace } from '../services/enlaceAcceso';
 
 // Foto nocturna del AIFA, recortada para el panel y para la franja del celular.
 const FOTO_PANEL = '/images/login-aifa-noche.webp';
@@ -46,7 +47,7 @@ const CUENTA_DE_BAJA = {
 /** Lo que ve quien entra con una contraseña temporal que ya venció. */
 const TEMPORAL_VENCIDA = {
   title: 'Tu contraseña temporal venció',
-  detail: 'Duraba 24 horas y ya no sirve. Pide a un superadmin que te dé otra.',
+  detail: 'Ya no sirve. Pide a un superadmin que te dé otra.',
 };
 
 interface LoginProps {
@@ -59,7 +60,8 @@ interface LoginProps {
 }
 
 const Login: React.FC<LoginProps> = ({ onLoginSuccess, externalSuccessMessage, cuentaDadaDeBaja, temporalVencida }) => {
-  const [email, setEmail] = useState('');
+  // Quien abre su pase de acceso llega con el correo ya escrito.
+  const [email, setEmail] = useState(correoDelEnlace);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -123,6 +125,7 @@ const Login: React.FC<LoginProps> = ({ onLoginSuccess, externalSuccessMessage, c
       if (error) throw error;
 
       if (data.session) {
+        olvidarCorreoDelEnlace();
         onLoginSuccess();
       }
     } catch (err: any) {
@@ -137,7 +140,7 @@ const Login: React.FC<LoginProps> = ({ onLoginSuccess, externalSuccessMessage, c
         setShowApiKeyHelp(true);
       } else if (msgLower.includes("invalid login credentials")) {
         setErrorHeader("Credenciales Inválidas");
-        setErrorDetail("La contraseña es incorrecta o no ha confirmado su correo electrónico todavía. Por favor, busque el correo de confirmación en su bandeja de entrada o Spam. Si le dieron una contraseña temporal, dura 24 horas: si ya pasaron, pida otra.");
+        setErrorDetail("La contraseña es incorrecta o no ha confirmado su correo electrónico todavía. Por favor, busque el correo de confirmación en su bandeja de entrada o Spam. Si le dieron una contraseña temporal, revise en su pase cuándo vence: si ya venció, pida otra.");
       } else if (msgLower.includes("banned")) {
         setErrorHeader(CUENTA_DE_BAJA.title);
         setErrorDetail(CUENTA_DE_BAJA.detail);
@@ -312,7 +315,7 @@ const Login: React.FC<LoginProps> = ({ onLoginSuccess, externalSuccessMessage, c
                   <label className="block text-[10px] font-black text-slate-500 uppercase tracking-[0.35em] mb-2">Contraseña</label>
                   <div className="relative group">
                     <Lock className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 group-focus-within:text-[#0F4C3A] transition-colors" />
-                    <input type={showPassword ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)}
+                    <input type={showPassword ? "text" : "password"} autoFocus={!!correoDelEnlace()} value={password} onChange={(e) => setPassword(e.target.value)}
                       className="w-full pl-11 pr-12 py-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:border-[#0F4C3A] focus:ring-2 focus:ring-[#0F4C3A]/12 outline-none transition-all [&::-ms-reveal]:hidden [&::-webkit-credentials-auto-fill-button]:hidden placeholder:text-slate-400"
                       placeholder="••••••••" required minLength={6} />
                     <button type="button" onClick={() => setShowPassword(!showPassword)}

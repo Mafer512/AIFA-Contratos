@@ -98,6 +98,14 @@ export const resumenModulos = (modulos: readonly string[] | null | undefined): s
   return `${n.length} de ${TODAS_LAS_VISTAS.length} vistas`;
 };
 
+/** Los nombres de las vistas asignadas ("2026 · Resumen"). Vacío si son todas. */
+export const nombresDeVistas = (modulos: readonly string[] | null | undefined): string[] => {
+  const n = normalizarModulos(modulos);
+  if (!n) return [];
+  return GRUPOS_VISTAS.flatMap((g) => g.vistas.filter((v) => n.includes(v.id))
+    .map((v) => (Number(g.id) > 0 && !v.etiqueta.includes(g.etiqueta) ? `${g.etiqueta} · ${v.etiqueta}` : v.etiqueta)));
+};
+
 // ── Del estado del tablero a la llave de la vista ───────────────────────────
 
 const TAB_2025: Record<string, string> = { overview: '2025.resumen', serviciosStatus: '2025.estatus', contracts: '2025.contratos' };

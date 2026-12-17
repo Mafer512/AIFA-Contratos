@@ -12,7 +12,7 @@ import {
   Users, Plane, Activity, Info, XCircle, Clock, Globe, UserPlus,
   LogIn, KeyRound, ShieldCheck, Monitor, Smartphone, Timer, CheckCircle2,
   Eye, EyeOff, Copy, ShieldAlert, Mail, UserCog, Wand2, ClipboardCheck, Landmark, UserX, UserCheck,
-  Camera, Upload, MousePointerClick, StickyNote, MessageSquarePlus, Inbox
+  Camera, Upload, MousePointerClick, StickyNote, MessageSquarePlus, Inbox, Ticket
 } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend, ComposedChart, Line, Area, AreaChart } from 'recharts';
 import { Calendar as BigCalendar, dateFnsLocalizer, View, NavigateAction } from 'react-big-calendar';
@@ -54,7 +54,9 @@ import {
 } from '../utils/contratosExtra';
 import { limpiarConvocatoria, convocatoriasDe, tituloConvocatoria, FECHAS_CONVOCATORIA, type Convocatoria } from '../utils/convocatorias';
 import SelectorPermisos, { type Permisos } from './PermisosVistas';
-import { puedeVer, primeraVista, vistasDeInicio, destinoDeVista, vistaActual, resumenModulos, normalizarModulos, GRUPOS_VISTAS } from '../utils/vistas';
+import PaseAcceso from './PaseAcceso';
+import { mensajePase, type DatosPase } from '../utils/paseAcceso';
+import { puedeVer, primeraVista, vistasDeInicio, destinoDeVista, vistaActual, resumenModulos, nombresDeVistas, normalizarModulos, GRUPOS_VISTAS } from '../utils/vistas';
 import { estadoServicio, duracionesTipicas, valoresPrevios, INDICE_ADJUDICADO } from '../utils/avanceFase';
 import { tipoContratacionDe, ETIQUETAS_CALENDARIO_2027, siguienteFolio } from '../utils/servicio2027';
 import {
@@ -1607,8 +1609,13 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
   const [createdCredentials, setCreatedCredentials] = useState<{
     fullName: string; email: string; password: string; role: UserRole; responsable: string | null;
     modulos: string[] | null; areaAuditoria: boolean;
+    /** Hasta cuándo sirve; al entrar con ella le pide la suya. Vacío si no se pudo marcar. */
+    vence?: string;
   } | null>(null);
   const [credentialsCopied, setCredentialsCopied] = useState(false);
+  // Pase de acceso en pantalla. Se abre solo al crear la cuenta o restablecer la
+  // contraseña, y se puede volver a abrir mientras siga el aviso con los datos.
+  const [paseAbierto, setPaseAbierto] = useState<DatosPase | null>(null);
   // Un error del alta deja de aplicar en cuanto se corrige el formulario: si se
   // quedara, "Ese correo ya tiene cuenta" seguiría ahí con otro correo escrito.
   useEffect(() => {
@@ -3118,6 +3125,16 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
         }
       }
 
+      // La contraseña del alta es temporal: la primera vez que entre, el sistema
+      // le abre la ventana para escoger la suya. Si esto falla la cuenta sirve
+      // igual, y el aviso de abajo le dice al administrador que no se la pedirá.
+      let vence: string | undefined;
+      if (createdId) {
+        const { data: hasta, error: marcaError } = await supabase.rpc('marcar_alta_temporal', { p_user: createdId });
+        if (marcaError) console.error('La contraseña del alta no quedó como temporal:', marcaError.message);
+        else if (hasta) vence = String(hasta);
+      }
+
       void logChange({
         table: 'profiles',
         action: 'INSERT',
@@ -3134,7 +3151,11 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
         if (fotoError) console.warn('No se pudo poner la foto del organigrama:', fotoError.message);
       }
 
-      setCreatedCredentials({ fullName, email, password, role, responsable, modulos, areaAuditoria });
+      setCreatedCredentials({ fullName, email, password, role, responsable, modulos, areaAuditoria, vence });
+      setPaseAbierto({
+        tipo: 'alta', nombre: fullName, correo: email, password, vence: vence && fechaVence(vence),
+        ...permisosDelPase(role, modulos, responsable),
+      });
       setCredentialsCopied(false);
       setNewUserFeedback(null);
       setNewUser({ fullName: '', email: '', password: '', role: UserRole.OPERATOR, responsable: '', modulos: null, areaAuditoria: false });
@@ -3163,21 +3184,34 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
     setShowNewUserPassword(true);
   };
 
-  /** Texto listo para pegar en un correo o mensaje a la persona dada de alta. */
-  const copyCreatedCredentials = async () => {
-    if (!createdCredentials) return;
-    const texto = [
-      `Acceso a AIFA Contratos — ${createdCredentials.fullName}`,
-      `Dirección: ${urlRetorno()}`,
-      `Correo: ${createdCredentials.email}`,
-      `Contraseña temporal: ${createdCredentials.password}`,
-      '',
-      'Al entrar por primera vez, cámbiala desde "¿Olvidaste tu contraseña?".',
-    ].join('\n');
+  /** Lo que dice el pase sobre los permisos de la cuenta. */
+  const permisosDelPase = (rol: string | null | undefined, modulos: string[] | null | undefined, responsable: string | null | undefined) => ({
+    rol: NEW_USER_ROLE_OPTIONS.find(o => o.role === rol)?.label ?? (rol || undefined),
+    vistas: resumenModulos(modulos),
+    listaVistas: nombresDeVistas(modulos),
+    servicios: responsable || undefined,
+  });
+
+  /** El pase de quien recibe una contraseña nueva. */
+  const paseDePassword = (
+    u: { full_name: string | null; role?: string | null; responsable?: string | null; modulos?: string[] | null },
+    res: { email?: string; password?: string; vence?: string },
+  ): DatosPase => ({
+    tipo: res.vence ? 'temporal' : 'definitiva',
+    nombre: u.full_name ?? '',
+    correo: res.email ?? '',
+    password: res.password ?? '',
+    vence: res.vence ? fechaVence(res.vence) : undefined,
+    ...permisosDelPase(u.role, u.modulos, u.responsable),
+  });
+
+  /** El mismo mensaje del pase, para quien sólo quiere pegar el texto. */
+  const copiarMensajePase = async (pase: DatosPase, avisar: (copiado: boolean) => void) => {
+    const texto = mensajePase(pase, urlRetorno(), true);
     try {
       await navigator.clipboard.writeText(texto);
-      setCredentialsCopied(true);
-      window.setTimeout(() => setCredentialsCopied(false), 2500);
+      avisar(true);
+      window.setTimeout(() => avisar(false), 2500);
     } catch {
       window.prompt('Copia los datos de acceso:', texto);
     }
@@ -3206,7 +3240,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
    * que vuelve a comprobar en el servidor que quien llama es el superadmin:
    * esconder el botón a los demás administradores no bastaría.
    */
-  const changeUserPassword = async (target: { id: string; full_name: string | null; email: string | null }) => {
+  const changeUserPassword = async (target: { id: string; full_name: string | null; email: string | null; role?: string | null; responsable?: string | null; modulos?: string[] | null }) => {
     if (!isSuperAdmin || savingPwd) return;
     const password = pwdDraft;
     const temporal = pwdTemporal;
@@ -3250,6 +3284,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
             ? `Contraseña cambiada.${sesiones} Tendrá que entrar con la nueva.`
             : 'Contraseña cambiada. Ya puede entrar con la nueva.',
       });
+      setPaseAbierto(paseDePassword(target, { email: data?.email ?? target.email ?? undefined, password, vence }));
       setTemporales(prev => {
         const { [target.id]: _, ...resto } = prev;
         return vence ? { ...resto, [target.id]: vence } : resto;
@@ -3533,30 +3568,6 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
       if (await guardarFotoUsuario(target, nueva)) setFotoMsg({ id: target.id, ok: true, msg: acuse });
     } finally {
       setGuardandoFoto(null);
-    }
-  };
-
-  const copyPwdResult = async (fullName: string | null) => {
-    if (!pwdResult?.ok || !pwdResult.password) return;
-    const texto = [
-      `Acceso a AIFA Contratos — ${fullName ?? ''}`.trim(),
-      `Dirección: ${urlRetorno()}`,
-      `Correo: ${pwdResult.email ?? ''}`,
-      ...(pwdResult.vence
-        ? [
-            `Contraseña temporal: ${pwdResult.password}`,
-            `Vence: ${fechaVence(pwdResult.vence)}`,
-            '',
-            'Al entrar con ella, el sistema te pedirá escoger tu propia contraseña.',
-          ]
-        : [`Contraseña nueva: ${pwdResult.password}`]),
-    ].join('\n');
-    try {
-      await navigator.clipboard.writeText(texto);
-      setPwdCopied(true);
-      window.setTimeout(() => setPwdCopied(false), 2500);
-    } catch {
-      window.prompt('Copia los datos de acceso:', texto);
     }
   };
 
@@ -14113,6 +14124,11 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
                     {/* Datos de acceso del alta recién hecha */}
                     {!showNewUserForm && createdCredentials && (() => {
                       const rolMeta = NEW_USER_ROLE_OPTIONS.find(o => o.role === createdCredentials.role);
+                      const pase: DatosPase = {
+                        tipo: 'alta', nombre: createdCredentials.fullName, correo: createdCredentials.email, password: createdCredentials.password,
+                        vence: createdCredentials.vence && fechaVence(createdCredentials.vence),
+                        ...permisosDelPase(createdCredentials.role, createdCredentials.modulos, createdCredentials.responsable),
+                      };
                       return (
                         <div role="status" className="rounded-3xl border border-emerald-200 bg-gradient-to-br from-emerald-50 via-white to-white p-5 sm:p-6 shadow-sm">
                           <div className="flex items-start gap-3">
@@ -14121,7 +14137,17 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
                             </span>
                             <div className="flex-1 min-w-0">
                               <p className="text-base font-bold text-slate-900">¡Listo! {createdCredentials.fullName} ya tiene cuenta</p>
-                              <p className="text-xs text-slate-500 mt-0.5">Ya puede entrar. Entrégale estos datos por un medio privado.</p>
+                              <p className="text-xs text-slate-500 mt-0.5">
+                                {createdCredentials.vence
+                                  ? `Al entrar, el sistema le pedirá crear su propia contraseña. Ésta vence el ${fechaVence(createdCredentials.vence)}.`
+                                  : 'Ya puede entrar. Entrégale estos datos por un medio privado.'}
+                              </p>
+                              {!createdCredentials.vence && (
+                                <p className="flex items-start gap-1.5 text-xs font-semibold text-amber-700 mt-1">
+                                  <AlertCircle className="h-3.5 w-3.5 flex-shrink-0 mt-px" />
+                                  No se pudo marcar la contraseña como temporal: al entrar no le pedirá cambiarla.
+                                </p>
+                              )}
                             </div>
                             <button
                               type="button"
@@ -14151,9 +14177,17 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
                           <div className="mt-4 flex flex-wrap items-center gap-2">
                             <button
                               type="button"
-                              onClick={copyCreatedCredentials}
-                              className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold rounded-xl transition-all ${
-                                credentialsCopied ? 'bg-emerald-600 text-white' : 'bg-[#0F4C3A] text-white hover:bg-[#0d3f30] shadow-lg shadow-[#0F4C3A]/20'
+                              onClick={() => setPaseAbierto(pase)}
+                              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-bold rounded-xl bg-[#0F4C3A] text-white hover:bg-[#0d3f30] shadow-lg shadow-[#0F4C3A]/20 transition-colors"
+                            >
+                              <Ticket className="h-4 w-4" />
+                              Enviar pase de acceso
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => copiarMensajePase(pase, setCredentialsCopied)}
+                              className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-xl border transition-colors ${
+                                credentialsCopied ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                               }`}
                             >
                               {credentialsCopied ? <ClipboardCheck className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
@@ -14743,12 +14777,22 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
                                             {pwdRes.vence ? 'Contraseña temporal' : 'Nueva contraseña'}: <span className="font-mono font-semibold text-slate-800 tracking-wide">{pwdRes.password}</span>
                                           </p>
                                         </div>
-                                        <div className="flex gap-2 flex-shrink-0">
+                                        <div className="flex flex-wrap gap-2 flex-shrink-0">
+                                          {!esYo && (
+                                            <button
+                                              type="button"
+                                              onClick={() => setPaseAbierto(paseDePassword(u, pwdRes))}
+                                              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-lg bg-[#0F4C3A] text-white hover:bg-[#0d3f30] transition-colors"
+                                            >
+                                              <Ticket className="h-3.5 w-3.5" />
+                                              Enviar pase de acceso
+                                            </button>
+                                          )}
                                           <button
                                             type="button"
-                                            onClick={() => copyPwdResult(u.full_name)}
-                                            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-lg transition-colors ${
-                                              pwdCopied ? 'bg-emerald-600 text-white' : 'bg-[#0F4C3A] text-white hover:bg-[#0d3f30]'
+                                            onClick={() => copiarMensajePase(paseDePassword(u, pwdRes), setPwdCopied)}
+                                            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-lg border transition-colors ${
+                                              pwdCopied ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                                             }`}
                                           >
                                             {pwdCopied ? <ClipboardCheck className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
@@ -23403,6 +23447,9 @@ return (
         </div>,
         document.body
       )}
+
+      {/* Pase de acceso: cuenta nueva o contraseña restablecida */}
+      {paseAbierto && <PaseAcceso datos={paseAbierto} base={urlRetorno()} onClose={() => setPaseAbierto(null)} />}
 
       {/* Asistente de ayuda: botón flotante con la guía "¿cómo hago…?" */}
       <AsistenteAyuda

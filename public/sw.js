@@ -53,6 +53,8 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((networkResponse) => {
+          // El enlace del pase de acceso trae el correo de la persona: no se guarda.
+          if (new URL(request.url).searchParams.has('correo')) return networkResponse;
           const responseClone = networkResponse.clone();
           caches.open(CACHE_NAME).then((cache) => {
             cache.put(request, responseClone);
