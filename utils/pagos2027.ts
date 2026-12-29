@@ -14,7 +14,7 @@
 //
 // Las cuentas son las de la hoja del área:
 //   pagado del mes   = preventivos + correctivos detectados + correctivos − deductivas
-//   remanente del mes = programado − pagado
+//   remanente del mes = programado − pagado − deductivas
 //   total pagado      = suma de lo pagado
 //   saldo restante    = monto del contrato − total pagado − deductivas
 //   avance            = (total pagado + deductivas) ÷ monto del contrato
@@ -96,7 +96,10 @@ export const mesesDe = (servicio_id: number, filas: readonly PagoMes[]): PagoMes
 export const pagadoMes = (m: Pick<PagoMes, 'preventivos' | 'correctivos_detectados' | 'correctivos' | 'deductivas'>) =>
   centavos(m.preventivos + m.correctivos_detectados + m.correctivos - m.deductivas);
 
-export const remanenteMes = (m: PagoMes) => centavos(m.programado - pagadoMes(m));
+/** Lo pagado más la deductiva: lo que ya quedó cubierto de lo programado. */
+export const cubiertoMes = (m: PagoMes) => centavos(pagadoMes(m) + m.deductivas);
+
+export const remanenteMes = (m: PagoMes) => centavos(m.programado - cubiertoMes(m));
 
 export const mesConDatos = (m: PagoMes) => CAMPOS_MES.some((c) => m[c] !== 0);
 

@@ -759,7 +759,7 @@ export const TEMAS: Tema[] = [
           'Pulsa **Guardar pagos**.',
         ],
         puntos: [
-          'Pagado del mes = preventivos + correctivos detectados + correctivos − deductivas. Remanente = programado − pagado.',
+          'Pagado del mes = preventivos + correctivos detectados + correctivos − deductivas. Remanente = programado − pagado − deductivas.',
           'Total pagado, saldo restante, avance y remanente se calculan solos. Las deductivas no cuentan como saldo: saldo = monto − pagado − deductivas.',
           '**Repartir el monto en la vigencia** llena lo programado en partes iguales en los meses del contrato.',
           'Avisa si un pago cae fuera de la vigencia o si lo programado supera el monto del contrato.',

@@ -7,7 +7,7 @@ import {
 import { parseFechaFlexible } from '../utils/fichaServicio';
 import { tipoContratacionDe, numeroFolio, type TipoContratacion, type ValoresFicha } from '../utils/servicio2027';
 import {
-  MESES, MESES_CORTOS, PARTIDAS, CAMPOS_MES, COLUMNA_MAXIMO, aNumero, centavos, mesesDe, pagadoMes, remanenteMes,
+  MESES, MESES_CORTOS, PARTIDAS, CAMPOS_MES, COLUMNA_MAXIMO, aNumero, centavos, mesesDe, pagadoMes, cubiertoMes, remanenteMes,
   resumenPagos, montoContrato, mesesVigencia, repartir, revisarPagos, mesesCambiados, formatoMoneda, formatoPct,
   type PagoMes, type ContratoPagos, type TipoContrato, type CampoMes,
 } from '../utils/pagos2027';
@@ -68,7 +68,7 @@ const campoCls = 'w-full px-3 py-2.5 text-sm border border-slate-200 rounded-xl 
 
 /** Estado de un mes para los cuadritos: sin nada, pagado completo, a medias, o programado sin pagar. */
 const estadoMes = (m: PagoMes): 'vacio' | 'completo' | 'parcial' | 'pendiente' | 'extra' => {
-  const pagado = pagadoMes(m);
+  const pagado = cubiertoMes(m);
   if (!m.programado && !pagado) return 'vacio';
   if (!m.programado) return 'extra';
   if (!pagado) return 'pendiente';
@@ -544,7 +544,7 @@ const FichaPagos: React.FC<{
                       <td className="px-3 py-1.5 font-semibold">{MESES[x.mes - 1]}</td>
                       <td className="px-3 py-1.5 text-right tabular-nums">{x.programado ? formatoMoneda(x.programado) : '—'}</td>
                       <td className="px-3 py-1.5 text-right tabular-nums">{pagadoMes(x) ? formatoMoneda(pagadoMes(x)) : '—'}</td>
-                      <td className="px-3 py-1.5 text-right tabular-nums">{x.programado || pagadoMes(x) ? formatoMoneda(remanenteMes(x)) : '—'}</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums">{x.programado || cubiertoMes(x) ? formatoMoneda(remanenteMes(x)) : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -680,15 +680,15 @@ const AyudaPagos: React.FC<{ onCerrar: () => void; puedeCapturar: boolean }> = (
             <p className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-slate-500"><Calculator className="h-3.5 w-3.5" /> Las cuentas (se hacen solas)</p>
             <ul className="space-y-1.5 text-[13px] text-slate-700">
               <li><b>Pagado del mes</b> = Preventivos + Correctivos detectados + Correctivos − Deductivas</li>
-              <li><b>Remanente del mes</b> = Programado − Pagado</li>
+              <li><b>Remanente del mes</b> = Programado − Pagado − Deductivas</li>
               <li><b>Saldo restante</b> = Monto del contrato − Total pagado − Deductivas</li>
               <li><b>Avance</b> = (Total pagado + Deductivas) ÷ Monto del contrato</li>
             </ul>
             <p className="text-[12px] text-slate-500">El monto del contrato es el <b>máximo</b> si es abierto y el <b>adjudicado</b> si es cerrado.</p>
             <div className="rounded-xl bg-white border border-slate-200 p-3 text-[12px] text-slate-600">
-              <p className="font-bold text-slate-700 mb-1">Ejemplo: contrato de $120.00, enero programado $7.00</p>
+              <p className="font-bold text-slate-700 mb-1">Ejemplo: contrato de $120.00, enero programado $12.00</p>
               <p>Preventivos $5 + Correctivos detectados $2 + Correctivos $2 − Deductivas $5 = <b>Pagado $4.00</b></p>
-              <p>Remanente de enero: $7 − $4 = <b>$3.00</b> · Saldo: $120 − $4 − $5 = <b>$111.00</b> · Avance: <b>8%</b></p>
+              <p>Remanente de enero: $12 − $4 − $5 = <b>$3.00</b> · Saldo: $120 − $4 − $5 = <b>$111.00</b> · Avance: <b>8%</b></p>
             </div>
           </section>
 
