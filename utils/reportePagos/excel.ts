@@ -247,7 +247,7 @@ const hojaContratos = (wb: ExcelJS.Workbook, r: ReportePagos, titulo: string) =>
   });
   encabezadoHoja(ws, r, `${titulo} · Contratos`, `${r.servicios.length} contratos: ${conteoSemaforo(r.servicios)}`);
 
-  const cEstado = 3; const cMax = 9; const cMes0 = 10; const cTotal = cMes0 + 12; const cSaldo = cTotal + 1; const cAvance = cSaldo + 1;
+  const cEstado = 3; const cMax = 9; const cMes0 = 10; const cTotal = cMes0 + 12; const cDed = cTotal + 1; const cSaldo = cDed + 1; const cAvance = cSaldo + 1;
   const columnas: ColumnaHoja[] = [
     { titulo: 'ID', ancho: 6, alinear: 'center' },
     { titulo: 'Servicio', ancho: 48, ajustar: true },
@@ -260,6 +260,7 @@ const hojaContratos = (wb: ExcelJS.Workbook, r: ReportePagos, titulo: string) =>
     { titulo: 'Monto máximo', ancho: 17, formato: FMT.dinero },
     ...MESES.map((m) => ({ titulo: m, ancho: 15, formato: FMT.dinero })),
     { titulo: 'Total pagado', ancho: 17, formato: FMT.dinero },
+    { titulo: 'Deductivas', ancho: 16, formato: FMT.dinero },
     { titulo: 'Saldo restante', ancho: 17, formato: FMT.dinero },
     { titulo: 'Avance', ancho: 10, formato: FMT.porcentaje },
     { titulo: 'Observaciones', ancho: 50, ajustar: true },
@@ -274,8 +275,9 @@ const hojaContratos = (wb: ExcelJS.Workbook, r: ReportePagos, titulo: string) =>
       s.montoMaximo,
       ...s.meses.map((m) => m.pago),
       { formula: `SUM(${letra(cMes0)}${fila}:${letra(cMes0 + 11)}${fila})`, result: s.pagado },
-      { formula: `MAX(0,${letra(cMax)}${fila}-${letra(cTotal)}${fila})`, result: s.saldo },
-      { formula: `IF(${letra(cMax)}${fila}>0,${letra(cTotal)}${fila}/${letra(cMax)}${fila},"")`, result: s.montoMaximo > 0 ? s.pagado / s.montoMaximo : '' },
+      s.deductivas || null,
+      { formula: `MAX(0,ROUND(${letra(cMax)}${fila}-${letra(cTotal)}${fila}-${letra(cDed)}${fila},2))`, result: s.saldo },
+      { formula: `IF(${letra(cMax)}${fila}>0,(${letra(cTotal)}${fila}+${letra(cDed)}${fila})/${letra(cMax)}${fila},"")`, result: s.montoMaximo > 0 ? s.avance / 100 : '' },
       s.observaciones,
     ] as ExcelJS.CellValue[];
   });
@@ -285,16 +287,17 @@ const hojaContratos = (wb: ExcelJS.Workbook, r: ReportePagos, titulo: string) =>
       subtotal(cMax, a, b, r.totales.montoMaximo),
       ...r.porMes.map((m, i) => subtotal(cMes0 + i, a, b, m.pago)),
       subtotal(cTotal, a, b, r.totales.pagado),
+      subtotal(cDed, a, b, r.totales.deductivas),
       subtotal(cSaldo, a, b, sumar(r.servicios.map((s) => s.saldo))),
-      { formula: `IF(${letra(cMax)}${b + 1}>0,${letra(cTotal)}${b + 1}/${letra(cMax)}${b + 1},"")`, result: r.totales.avance / 100 },
+      { formula: `IF(${letra(cMax)}${b + 1}>0,(${letra(cTotal)}${b + 1}+${letra(cDed)}${b + 1})/${letra(cMax)}${b + 1},"")`, result: r.totales.avance / 100 },
       null,
     ],
-    color: (_n, c) => (c === cSaldo - 1 ? C.saldo : undefined),
+    color: (_n, c) => (c === cDed - 1 ? C.nota : c === cSaldo - 1 ? C.saldo : undefined),
   });
   pintarSemaforo(ws, r.servicios, cEstado, cMes0);
   barrasDeAvance(ws, `${letra(cAvance)}${FILA_ENCABEZADO + 1}:${letra(cAvance)}${fUltima}`);
   configurarImpresion(ws, r, `${titulo} · Contratos`, `${FILA_ENCABEZADO}:${FILA_ENCABEZADO}`);
-  return { ws, cMax, cMes0, cTotal, fPrimera: FILA_ENCABEZADO + 1, fUltima };
+  return { ws, cMax, cMes0, cTotal, cDed, fPrimera: FILA_ENCABEZADO + 1, fUltima };
 };
 
 const hojaDesglose = (wb: ExcelJS.Workbook, r: ReportePagos, titulo: string) => {
@@ -348,6 +351,7 @@ const hojaPorServicio = (wb: ExcelJS.Workbook, r: ReportePagos, titulo: string) 
     { titulo: 'Proveedor', ancho: 30, ajustar: true },
     { titulo: 'Total (monto máximo)', ancho: 18, formato: FMT.dinero },
     { titulo: 'Pagado', ancho: 18, formato: FMT.dinero },
+    { titulo: 'Deductivas', ancho: 16, formato: FMT.dinero },
     { titulo: 'Saldo restante', ancho: 18, formato: FMT.dinero },
     { titulo: 'Avance', ancho: 12, formato: FMT.porcentaje },
     { titulo: 'Pendiente', ancho: 11, formato: FMT.porcentaje },
@@ -356,25 +360,27 @@ const hojaPorServicio = (wb: ExcelJS.Workbook, r: ReportePagos, titulo: string) 
     const f = FILA_ENCABEZADO + 1 + n;
     const conMax = s.montoMaximo > 0;
     return [
-      n + 1, s.servicio, s.contrato, s.proveedor, s.montoMaximo, s.pagado,
-      { formula: `IF(E${f}>0,MAX(0,E${f}-F${f}),"")`, result: conMax ? s.saldo : '' },
-      { formula: `IF(E${f}>0,F${f}/E${f},"")`, result: conMax ? s.pagado / s.montoMaximo : '' },
-      { formula: `IF(E${f}>0,MAX(0,1-F${f}/E${f}),"")`, result: conMax ? Math.max(0, 1 - s.pagado / s.montoMaximo) : '' },
+      n + 1, s.servicio, s.contrato, s.proveedor, s.montoMaximo, s.pagado, s.deductivas || null,
+      { formula: `IF(E${f}>0,MAX(0,ROUND(E${f}-F${f}-G${f},2)),"")`, result: conMax ? s.saldo : '' },
+      { formula: `IF(E${f}>0,(F${f}+G${f})/E${f},"")`, result: conMax ? s.avance / 100 : '' },
+      { formula: `IF(E${f}>0,MAX(0,1-(F${f}+G${f})/E${f}),"")`, result: conMax ? Math.max(0, 1 - s.avance / 100) : '' },
     ] as ExcelJS.CellValue[];
   });
   const { fUltima } = escribirTabla(ws, columnas, filas, {
     total: (a, b) => [null, `Total (${r.serviciosPorPagado.length} servicios)`, null, null,
       subtotal(5, a, b, r.totales.montoMaximo), subtotal(6, a, b, r.totales.pagado),
-      subtotal(7, a, b, sumar(r.servicios.map((s) => s.saldo))),
-      { formula: `IF(E${b + 1}>0,F${b + 1}/E${b + 1},"")`, result: r.totales.avance / 100 },
-      { formula: `IF(E${b + 1}>0,MAX(0,1-F${b + 1}/E${b + 1}),"")`, result: Math.max(0, 1 - r.totales.avance / 100) }],
+      subtotal(7, a, b, r.totales.deductivas),
+      subtotal(8, a, b, sumar(r.servicios.map((s) => s.saldo))),
+      { formula: `IF(E${b + 1}>0,(F${b + 1}+G${b + 1})/E${b + 1},"")`, result: r.totales.avance / 100 },
+      { formula: `IF(E${b + 1}>0,MAX(0,1-(F${b + 1}+G${b + 1})/E${b + 1}),"")`, result: Math.max(0, 1 - r.totales.avance / 100) }],
     color: (n, c) => {
-      if (c !== 6) return undefined;
+      if (c === 6) return C.nota;
+      if (c !== 7) return undefined;
       const s = r.serviciosPorPagado[n];
       return s.montoMaximo > 0 && s.saldo <= 0 ? C.ok : C.saldo;
     },
   });
-  barrasDeAvance(ws, `H${FILA_ENCABEZADO + 1}:H${fUltima}`);
+  barrasDeAvance(ws, `I${FILA_ENCABEZADO + 1}:I${fUltima}`);
   configurarImpresion(ws, r, `${titulo} · Por servicio`, `${FILA_ENCABEZADO}:${FILA_ENCABEZADO}`);
   return ws;
 };
@@ -393,6 +399,7 @@ const hojaMensualPorServicio = (wb: ExcelJS.Workbook, r: ReportePagos, titulo: s
     ...MESES.map((m) => ({ titulo: m, ancho: 15, formato: FMT.dinero })),
     { titulo: 'Total pagado', ancho: 17, formato: FMT.dinero },
     { titulo: 'Monto máximo', ancho: 17, formato: FMT.dinero },
+    { titulo: 'Deductivas', ancho: 16, formato: FMT.dinero },
     { titulo: 'Saldo restante', ancho: 17, formato: FMT.dinero },
     { titulo: 'Avance', ancho: 10, formato: FMT.porcentaje },
   ];
@@ -401,17 +408,18 @@ const hojaMensualPorServicio = (wb: ExcelJS.Workbook, r: ReportePagos, titulo: s
     return [n + 1, s.servicio, s.semaforo.texto, s.contrato, ...s.meses.map((m) => m.pago),
       { formula: `SUM(E${f}:P${f})`, result: s.pagado },
       s.montoMaximo,
-      { formula: `MAX(0,R${f}-Q${f})`, result: s.saldo },
-      { formula: `IF(R${f}>0,Q${f}/R${f},"")`, result: s.montoMaximo > 0 ? s.pagado / s.montoMaximo : '' }] as ExcelJS.CellValue[];
+      s.deductivas || null,
+      { formula: `MAX(0,ROUND(R${f}-Q${f}-S${f},2))`, result: s.saldo },
+      { formula: `IF(R${f}>0,(Q${f}+S${f})/R${f},"")`, result: s.montoMaximo > 0 ? s.avance / 100 : '' }] as ExcelJS.CellValue[];
   });
   const { fUltima } = escribirTabla(ws, columnas, filas, {
     total: (a, b) => [null, 'Total', null, null, ...r.porMes.map((m, i) => subtotal(5 + i, a, b, m.pago)), subtotal(17, a, b, r.totales.pagado),
-      subtotal(18, a, b, r.totales.montoMaximo), subtotal(19, a, b, sumar(r.servicios.map((s) => s.saldo))),
-      { formula: `IF(R${b + 1}>0,Q${b + 1}/R${b + 1},"")`, result: r.totales.avance / 100 }],
-    color: (n, c) => (c === 18 ? (r.serviciosPorPagado[n].semaforo.estado === 'liquidado' ? C.ok : C.saldo) : undefined),
+      subtotal(18, a, b, r.totales.montoMaximo), subtotal(19, a, b, r.totales.deductivas), subtotal(20, a, b, sumar(r.servicios.map((s) => s.saldo))),
+      { formula: `IF(R${b + 1}>0,(Q${b + 1}+S${b + 1})/R${b + 1},"")`, result: r.totales.avance / 100 }],
+    color: (n, c) => (c === 18 ? C.nota : c === 19 ? (r.serviciosPorPagado[n].semaforo.estado === 'liquidado' ? C.ok : C.saldo) : undefined),
   });
   pintarSemaforo(ws, r.serviciosPorPagado, 3, 5);
-  barrasDeAvance(ws, `T${FILA_ENCABEZADO + 1}:T${fUltima}`);
+  barrasDeAvance(ws, `U${FILA_ENCABEZADO + 1}:U${fUltima}`);
   configurarImpresion(ws, r, `${titulo} · Pagos mensuales por servicio`, `${FILA_ENCABEZADO}:${FILA_ENCABEZADO}`);
   return ws;
 };
@@ -542,7 +550,7 @@ const tablaEnResumen = (
   return fin;
 };
 
-interface RefContratos { cMax: number; cMes0: number; cTotal: number; fPrimera: number; fUltima: number }
+interface RefContratos { cMax: number; cMes0: number; cTotal: number; cDed: number; fPrimera: number; fUltima: number }
 
 const nuevaHojaResumen = (wb: ExcelJS.Workbook) => wb.addWorksheet('Resumen', {
   properties: { tabColor: { argb: ARGB(C.marca) } },
@@ -566,8 +574,8 @@ const llenarResumen = (wb: ExcelJS.Workbook, ws: Hoja, e: EntradaFormato, titulo
   const formulas: Array<ExcelJS.CellValue> = ref ? [
     { formula: `COUNTA(${hoja}A${ref.fPrimera}:A${ref.fUltima})`, result: r.totales.servicios },
     { formula: `SUM(${rango(ref.cTotal)})`, result: r.totales.pagado },
-    { formula: `IF(SUM(${rango(ref.cMax)})>0,SUM(${rango(ref.cTotal)})/SUM(${rango(ref.cMax)}),0)`, result: r.totales.avance / 100 },
-    { formula: `SUM(${rango(ref.cMax)})-SUM(${rango(ref.cTotal)})`, result: r.totales.saldo },
+    { formula: `IF(SUM(${rango(ref.cMax)})>0,(SUM(${rango(ref.cTotal)})+SUM(${rango(ref.cDed)}))/SUM(${rango(ref.cMax)}),0)`, result: r.totales.avance / 100 },
+    { formula: `SUM(${rango(ref.cMax)})-SUM(${rango(ref.cTotal)})-SUM(${rango(ref.cDed)})`, result: r.totales.saldo },
   ] : [r.totales.servicios, r.totales.pagado, r.totales.avance / 100, r.totales.saldo];
   const formatos = [FMT.entero, FMT.dinero, FMT.porcentaje, FMT.dinero];
   k.forEach((ind, i) => {
@@ -599,7 +607,7 @@ const llenarResumen = (wb: ExcelJS.Workbook, ws: Hoja, e: EntradaFormato, titulo
   const medio = pxColumna(ANCHO_COL_RESUMEN) * 4 - 10;
 
   // Totales por mes (con fórmulas contra la hoja de Contratos si existe).
-  fila = tituloEnHoja(ws, fila, 2, 'Totales por mes', 'Composición del pago de cada mes y su avance acumulado contra el monto máximo total.');
+  fila = tituloEnHoja(ws, fila, 2, 'Totales por mes', 'Composición del pago de cada mes y su avance acumulado (pagos + notas de crédito) contra el monto máximo total.');
   const des = `'${HOJA_DESGLOSE}'!`;
   const filaTabla = fila;
   const filasMes = r.porMes.map((m, i) => {
@@ -616,7 +624,7 @@ const llenarResumen = (wb: ExcelJS.Workbook, ws: Hoja, e: EntradaFormato, titulo
       ref ? { formula: `SUM(${hoja}${letra(ref.cMes0 + i)}${ref.fPrimera}:${letra(ref.cMes0 + i)}${ref.fUltima})`, result: m.pago } : m.pago,
       { formula: i === 0 ? `G${f}` : `H${f - 1}+G${f}`, result: m.acumulado },
       r.totales.montoMaximo > 0
-        ? (ref ? { formula: `H${f}/SUM(${rango(ref.cMax)})`, result: m.acumulado / r.totales.montoMaximo } : m.acumulado / r.totales.montoMaximo)
+        ? (ref ? { formula: `(H${f}+SUM(E$${filaTabla + 1}:E${f}))/SUM(${rango(ref.cMax)})`, result: m.avanceAcumulado / 100 } : m.avanceAcumulado / 100)
         : null,
       m.serviciosConPago,
     ] as ExcelJS.CellValue[];

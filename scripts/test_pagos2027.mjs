@@ -15,12 +15,13 @@ const ok = (nombre, real, esperado) => {
   console.log(`${bien ? 'OK  ' : 'FALLA'} ${nombre.padEnd(66)} ${bien ? JSON.stringify(real) : `esperado ${JSON.stringify(esperado)}, dio ${JSON.stringify(real)}`}`);
 };
 
+// Desde el 29/12/2026 el saldo y el avance descuentan las deductivas (la hoja no lo hacía).
 console.log('=== Los tres renglones de la hoja ===');
 // Enero: programado | preventivos | correctivos detectados | correctivos | deductivas
 const hoja = [
-  { gpyc: 'GPYC-001', maximo: 120, enero: [7, 5, 2, 2, 5], pagado: 4, remanente: 3, total: 4, saldo: 116, avance: '3%' },
+  { gpyc: 'GPYC-001', maximo: 120, enero: [7, 5, 2, 2, 5], pagado: 4, remanente: 3, total: 4, saldo: 111, avance: '8%' },
   { gpyc: 'GPYC-002', maximo: 100, enero: [12, 5, 5, 2, 0], pagado: 12, remanente: 0, total: 12, saldo: 88, avance: '12%' },
-  { gpyc: 'GPYC-003', maximo: 120, enero: [12, 6, 2, 0, 1], pagado: 7, remanente: 5, total: 7, saldo: 113, avance: '6%' },
+  { gpyc: 'GPYC-003', maximo: 120, enero: [12, 6, 2, 0, 1], pagado: 7, remanente: 5, total: 7, saldo: 112, avance: '7%' },
 ];
 hoja.forEach((h, i) => {
   const [programado, preventivos, correctivos_detectados, correctivos, deductivas] = h.enero;

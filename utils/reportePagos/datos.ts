@@ -11,6 +11,7 @@
  * exactamente la suma de lo que se imprime renglón por renglón.
  */
 import { parseFechaFlexible } from '../fichaServicio';
+import { avanceContrato, deductivaAplicada, saldoRestante } from '../deductivas';
 import { NOTAS_SEMAFORO, estadoDelContrato, estadosDelAnio, type EstadoMes, type SemaforoContrato } from './semaforo';
 
 export const MESES = [
@@ -57,9 +58,11 @@ export interface ServicioReporte {
   termino: Date | null;
   montoMaximo: number;
   pagado: number;
-  /** Monto máximo − pagado, sin bajar de cero (como en pantalla). */
+  /** Notas de crédito aplicadas: no se pagan y tampoco son saldo. */
+  deductivas: number;
+  /** Monto máximo − pagado − deductivas, sin bajar de cero (como en pantalla). */
   saldo: number;
-  /** Avance sin tope; puede pasar de 100 si se pagó de más. */
+  /** (Pagado + deductivas) ÷ máximo, sin tope; puede pasar de 100 si se pagó de más. */
   avance: number;
   meses: MesServicio[];
   semaforo: SemaforoContrato;
@@ -75,6 +78,8 @@ export interface TotalMes {
   /** Pagos de meses sin desglose (el importe va directo en la columna del mes). */
   sinDesglose: number;
   acumulado: number;
+  /** % del monto máximo cubierto hasta este mes (pagos + deductivas). */
+  avanceAcumulado: number;
   serviciosConPago: number;
 }
 
@@ -105,6 +110,7 @@ export interface ReportePagos {
     servicios: number;
     montoMaximo: number;
     pagado: number;
+    deductivas: number;
     saldo: number;
     avance: number;
     preventivos: number;
@@ -275,6 +281,7 @@ export const construirReportePagos = (
       diferenciasTotal.push(`${etiqueta}: tablero ${dinero(p.paid)}, suma de meses ${dinero(pagado)}`);
     }
     const montoMaximo = redondear(p.total);
+    const deductivas = sumar(capturados.map((m) => deductivaAplicada(sumar([m.preventivos, m.correctivos]), m.notaCredito)));
 
     const datos = {
       id,
@@ -286,8 +293,9 @@ export const construirReportePagos = (
       termino: col.termino ? parseFechaFlexible(row[col.termino]) : null,
       montoMaximo,
       pagado,
-      saldo: Math.max(0, sumar([montoMaximo, -pagado])),
-      avance: montoMaximo > 0 ? (pagado / montoMaximo) * 100 : 0,
+      deductivas,
+      saldo: saldoRestante(montoMaximo, pagado, deductivas),
+      avance: avanceContrato(montoMaximo, pagado, deductivas),
       observaciones: col.observaciones ? texto(row[col.observaciones]) : '',
     };
     const estados = estadosDelAnio(datos, capturados.map((m) => m.pago), opciones.anio, generado);
@@ -305,10 +313,13 @@ export const construirReportePagos = (
   });
   const porPagado = [...servicios].sort((a, b) => b.pagado - a.pagado);
 
+  const montoMaximo = sumar(servicios.map((s) => s.montoMaximo));
   let acumulado = 0;
+  let deducido = 0;
   const porMes: TotalMes[] = MESES.map((mes, i) => {
     const pago = sumar(servicios.map((s) => s.meses[i].pago));
     acumulado = sumar([acumulado, pago]);
+    deducido = sumar([deducido, ...servicios.map((s) => deductivaAplicada(sumar([s.meses[i].preventivos, s.meses[i].correctivos]), s.meses[i].notaCredito))]);
     return {
       mes,
       pago,
@@ -317,6 +328,7 @@ export const construirReportePagos = (
       notaCredito: sumar(servicios.map((s) => s.meses[i].notaCredito)),
       sinDesglose: sumar(servicios.map((s) => (s.meses[i].conDesglose ? 0 : s.meses[i].pago))),
       acumulado,
+      avanceAcumulado: avanceContrato(montoMaximo, acumulado, deducido),
       serviciosConPago: servicios.filter((s) => s.meses[i].pago > 0).length,
     };
   });
@@ -325,13 +337,13 @@ export const construirReportePagos = (
     .filter((m) => Math.abs(sumar([m.preventivos, m.correctivos, -m.notaCredito, m.sinDesglose]) - m.pago) >= 0.01)
     .map((m) => m.mes);
 
-  const montoMaximo = sumar(servicios.map((s) => s.montoMaximo));
+  const deductivas = sumar(servicios.map((s) => s.deductivas));
   const pagado = sumar(servicios.map((s) => s.pagado));
   const pagadoPorMes = sumar(porMes.map((m) => m.pago));
   const saldoPorServicio = sumar(servicios.map((s) => s.saldo));
-  const saldo = sumar([montoMaximo, -pagado]);
+  const saldo = sumar([montoMaximo, -pagado, -deductivas]);
   const conMaximo = servicios.filter((s) => s.montoMaximo > 0);
-  const sobregiro = conMaximo.filter((s) => s.pagado - s.montoMaximo >= 0.01);
+  const sobregiro = conMaximo.filter((s) => sumar([s.pagado, s.deductivas, -s.montoMaximo]) >= 0.01);
   const sinMaximo = servicios.filter((s) => s.montoMaximo <= 0);
   const pagadoTablero = sumar(entrada.map((p) => p.paid));
 
@@ -385,8 +397,8 @@ export const construirReportePagos = (
       concepto: 'Saldo restante',
       ok: Math.abs(saldo - saldoPorServicio) < 0.01,
       detalle: Math.abs(saldo - saldoPorServicio) < 0.01
-        ? `Monto máximo ${dinero(montoMaximo)} − total pagado ${dinero(pagado)} = ${dinero(saldo)}, igual a la suma de saldos por contrato.`
-        : `Monto máximo − pagado = ${dinero(saldo)}; la suma de saldos por contrato es ${dinero(saldoPorServicio)} porque hay pagos por encima del monto máximo.`,
+        ? `Monto máximo ${dinero(montoMaximo)} − total pagado ${dinero(pagado)} − deductivas ${dinero(deductivas)} = ${dinero(saldo)}, igual a la suma de saldos por contrato.`
+        : `Monto máximo − pagado − deductivas = ${dinero(saldo)}; la suma de saldos por contrato es ${dinero(saldoPorServicio)} porque hay pagos por encima del monto máximo.`,
     },
     {
       concepto: 'Pagos por encima del monto máximo',
@@ -428,8 +440,9 @@ export const construirReportePagos = (
       servicios: servicios.length,
       montoMaximo,
       pagado,
+      deductivas,
       saldo,
-      avance: montoMaximo > 0 ? (pagado / montoMaximo) * 100 : 0,
+      avance: avanceContrato(montoMaximo, pagado, deductivas),
       preventivos: sumar(porMes.map((m) => m.preventivos)),
       correctivos: sumar(porMes.map((m) => m.correctivos)),
       notasCredito: sumar(porMes.map((m) => m.notaCredito)),
@@ -456,8 +469,8 @@ export const observacionesRegistradas = (r: ReportePagos) => r.servicios.flatMap
 export const NOTAS_METODOLOGICAS = [
   'Pago del mes = Preventivos + Correctivos − Nota de crédito. Cuando el mes no tiene desglose capturado se toma el importe registrado en el mes.',
   'Total pagado = suma de los pagos de enero a diciembre.',
-  'Saldo restante = Monto máximo − Total pagado (cero cuando el contrato ya se pagó por completo).',
-  'Avance = Total pagado ÷ Monto máximo. Los contratos sin monto máximo no entran en el avance global.',
+  'Saldo restante = Monto máximo − Total pagado − Deductivas (cero cuando el contrato ya se cubrió por completo). Las deductivas son las notas de crédito: no se pagan al proveedor, pero tampoco son dinero pendiente.',
+  'Avance = (Total pagado + Deductivas) ÷ Monto máximo. Los contratos sin monto máximo no entran en el avance global.',
   ...NOTAS_SEMAFORO,
   'Importes en pesos mexicanos (MXN), redondeados al centavo; los totales se suman en centavos, por lo que coinciden con la suma de los renglones.',
 ];

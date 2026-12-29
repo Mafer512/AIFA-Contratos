@@ -128,6 +128,7 @@ const tabla = (tb: TablaTexto, anchoTwip = UTIL_TWIP, sePuedeJuntar = true) => {
           { alinear: AlignmentType.RIGHT, conSiguiente: sigue },
         )),
       }),
+      celda(f[COL_MENSUAL.deductivas], COL_MENSUAL.deductivas, { color: tb.color?.(n, COL_MENSUAL.deductivas), ultima }),
       celda(f[COL_MENSUAL.saldo], COL_MENSUAL.saldo, { color: tb.color?.(n, COL_MENSUAL.saldo), ultima }),
     ];
   };

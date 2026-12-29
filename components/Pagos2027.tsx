@@ -582,9 +582,10 @@ const FichaPagos: React.FC<{
               {total.sinMonto > 0 && <span className="text-amber-700"> · falta el monto de {total.sinMonto === 1 ? 'un contrato' : `${total.sinMonto} contratos`} con pagos para calcular saldo y avance</span>}
             </p>
           )}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
             {[
               ['Total pagado', formatoMoneda(total.pagado)],
+              ['Deductivas', formatoMoneda(total.deductivas)],
               ['Saldo restante', formatoMoneda(total.saldo)],
               ['Avance', formatoPct(total.avance)],
               ['Remanente', formatoMoneda(total.remanente)],
@@ -680,14 +681,14 @@ const AyudaPagos: React.FC<{ onCerrar: () => void; puedeCapturar: boolean }> = (
             <ul className="space-y-1.5 text-[13px] text-slate-700">
               <li><b>Pagado del mes</b> = Preventivos + Correctivos detectados + Correctivos − Deductivas</li>
               <li><b>Remanente del mes</b> = Programado − Pagado</li>
-              <li><b>Saldo restante</b> = Monto del contrato − Total pagado</li>
-              <li><b>Avance</b> = Total pagado ÷ Monto del contrato</li>
+              <li><b>Saldo restante</b> = Monto del contrato − Total pagado − Deductivas</li>
+              <li><b>Avance</b> = (Total pagado + Deductivas) ÷ Monto del contrato</li>
             </ul>
             <p className="text-[12px] text-slate-500">El monto del contrato es el <b>máximo</b> si es abierto y el <b>adjudicado</b> si es cerrado.</p>
             <div className="rounded-xl bg-white border border-slate-200 p-3 text-[12px] text-slate-600">
               <p className="font-bold text-slate-700 mb-1">Ejemplo: contrato de $120.00, enero programado $7.00</p>
               <p>Preventivos $5 + Correctivos detectados $2 + Correctivos $2 − Deductivas $5 = <b>Pagado $4.00</b></p>
-              <p>Remanente de enero: $7 − $4 = <b>$3.00</b> · Saldo: $120 − $4 = <b>$116.00</b> · Avance: <b>3%</b></p>
+              <p>Remanente de enero: $7 − $4 = <b>$3.00</b> · Saldo: $120 − $4 − $5 = <b>$111.00</b> · Avance: <b>8%</b></p>
             </div>
           </section>
 
@@ -784,8 +785,9 @@ const Pagos2027: React.FC<Props> = ({
     monto: t.monto + (f.resumen.monto ?? 0),
     programado: t.programado + f.resumen.programado,
     pagado: t.pagado + f.resumen.pagado,
+    deductivas: t.deductivas + f.resumen.deductivas,
     remanente: t.remanente + f.resumen.remanente,
-  }), { monto: 0, programado: 0, pagado: 0, remanente: 0 });
+  }), { monto: 0, programado: 0, pagado: 0, deductivas: 0, remanente: 0 });
   const porMes = MESES.map((_, i) => ({
     programado: centavos(visibles.reduce((s, f) => s + f.meses[i].programado, 0)),
     pagado: centavos(visibles.reduce((s, f) => s + pagadoMes(f.meses[i]), 0)),
@@ -831,7 +833,7 @@ const Pagos2027: React.FC<Props> = ({
           ['Contratos', `${conContrato.length} de ${filas.length}`, numAdicionales ? `con contrato o pagos · ${numAdicionales} contrato${numAdicionales !== 1 ? 's' : ''} adicional${numAdicionales !== 1 ? 'es' : ''}` : 'con contrato o pagos'],
           ['Monto de los contratos', formatoMoneda(centavos(tot.monto)), 'máximo o adjudicado'],
           ['Programado 2027', formatoMoneda(centavos(tot.programado)), 'calendario de pagos'],
-          ['Pagado', formatoMoneda(centavos(tot.pagado)), tot.monto ? `${formatoPct(tot.pagado / tot.monto)} de avance` : ''],
+          ['Pagado', formatoMoneda(centavos(tot.pagado)), [tot.monto ? `${formatoPct((tot.pagado + tot.deductivas) / tot.monto)} de avance` : '', tot.deductivas > 0 ? `deductivas ${formatoMoneda(centavos(tot.deductivas))}` : ''].filter(Boolean).join(' · ')],
           ['Remanente', formatoMoneda(centavos(tot.remanente)), 'programado sin pagar'],
         ].map(([k, v, s]) => (
           <div key={k} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -953,7 +955,7 @@ const Pagos2027: React.FC<Props> = ({
                   </div>
                   <div className="mt-1.5 grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-1 text-[11px]">
                     <span className="text-slate-500">Pagado <b className="block text-slate-800 tabular-nums">{formatoMoneda(f.resumen.pagado)}</b></span>
-                    <span className="text-slate-500">Saldo <b className="block text-slate-800 tabular-nums">{formatoMoneda(f.resumen.saldo)}</b></span>
+                    <span className="text-slate-500">Saldo <b className="block text-slate-800 tabular-nums">{formatoMoneda(f.resumen.saldo)}</b>{f.resumen.deductivas > 0 && <span className="block text-[10px] text-red-600">Deductivas {formatoMoneda(f.resumen.deductivas)}</span>}</span>
                     <span className="text-slate-500">Avance <b className="block text-slate-800 tabular-nums">{formatoPct(f.resumen.avance)}</b></span>
                     <span className="text-slate-500">Remanente <b className={`block tabular-nums ${f.resumen.remanente > 0 ? 'text-amber-700' : 'text-slate-800'}`}>{formatoMoneda(f.resumen.remanente)}</b></span>
                   </div>

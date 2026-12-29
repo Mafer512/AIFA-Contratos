@@ -58,12 +58,12 @@ const pagos = [pago(A, 1, { programado: '10', preventivos: '6.10' }), pago(A, 7,
 const extra = { meses: mesesDeExtra(fila({}), pagos), monto: 80 };
 ok('con un solo contrato da lo mismo que antes', (({ sinMonto: _, ...r }) => r)(resumenServicio([principal])), resumenPagos(principal.meses, 120));
 const t = resumenServicio([principal, extra]);
-ok('monto, pagado, programado y saldo suman los dos', [t.monto, t.pagado, t.programado, t.saldo], [200, 30.3, 37, 169.7]);
-ok('avance sobre la suma de los montos', Math.round(t.avance * 10000) / 10000, 0.1515);
+ok('monto, pagado, programado y saldo suman los dos', [t.monto, t.pagado, t.programado, t.saldo], [200, 30.3, 37, 164.7]);
+ok('avance sobre la suma de los montos', Math.round(t.avance * 10000) / 10000, 0.1765);
 ok('enero junta los dos contratos', pagadoMes(sumarContratos(1, [principal.meses, extra.meses])[0]), 10.1);
 const falta = resumenServicio([principal, { ...extra, monto: null }]);
 ok('a un contrato con pagos le falta el monto: sin saldo ni avance', [falta.saldo, falta.avance, falta.sinMonto, falta.pagado], [null, null, 1, 30.3]);
-ok('contrato nuevo sin nada: no estorba', [resumenServicio([principal, { meses: mesesDe(1, []), monto: null }]).saldo], [116]);
+ok('contrato nuevo sin nada: no estorba', [resumenServicio([principal, { meses: mesesDe(1, []), monto: null }]).saldo], [111]);
 ok('abierto usa su máximo', montoContrato(fila({}).monto_maximo, fila({})), 500);
 
 console.log('\n=== Pagos de los adicionales ===');

@@ -39,6 +39,8 @@ import { vincularPagos, parseFechaFlexible } from '../utils/fichaServicio';
 import { PanelNotas, TIPOS_NOTA, fechaNota, fechaNotaDate, type NotaServicio } from './NotasServicio';
 import MisServicios, { datosFaltantes, type ColumnasContrato, type ItemBandeja } from './MisServicios';
 import DescargarReporte from './DescargarReporte';
+import ReporteDeductivas from './ReporteDeductivas';
+import { avanceContrato, deductivaAplicada, saldoRestante } from '../utils/deductivas';
 import SelectorOpciones from './SelectorOpciones';
 import PPI from './PPI';
 import { Globo, GloboTexto, TarjetaEvento, ListaEventos } from './GloboAgenda';
@@ -7711,10 +7713,12 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
       service: string;
       contrato: string;
       paid: number;
+      /** Deductivas aplicadas en el año: no se pagan, pero tampoco son saldo. */
+      deductivas: number;
       total: number;
       pct: number;
       pctRaw: number;
-      monthly: Array<{ month: string; value: number; deductiva: number }>;
+      monthly: Array<{ month: string; value: number; deductiva: number; aplicada: number }>;
       row: Record<string, any>;
     }>;
 
@@ -7774,12 +7778,13 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
         const value = hasSubData ? subTotal : parentVal;
         // La nota de crédito es la deductiva aplicada en el mes: la ficha la
         // muestra aparte como "penas y deductivas".
-        return { month: label, value: Math.max(0, value), deductiva: Math.max(0, nota) };
+        return { month: label, value: Math.max(0, value), deductiva: Math.max(0, nota), aplicada: deductivaAplicada(prev + corr, nota) };
       });
 
       const paid = monthly.reduce((acc, item) => acc + (Number.isFinite(item.value) ? item.value : 0), 0);
 
-      const pctRaw = total > 0 ? (paid / total) * 100 : 0;
+      const deductivas = monthly.reduce((acc, item) => acc + item.aplicada, 0);
+      const pctRaw = avanceContrato(total, paid, deductivas);
       const pct = Math.max(0, Math.min(100, pctRaw));
 
       const key = String(extractPagosRowId(row) ?? contractRef ?? index);
@@ -7789,6 +7794,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
         service,
         contrato: contractRef,
         paid,
+        deductivas,
         total,
         pct,
         pctRaw,
@@ -8178,8 +8184,9 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
   const pagos2026ProgressTotals = useMemo(() => {
     const totalToPay = pagos2026ServicePaymentProgress.reduce((acc, row) => acc + row.total, 0);
     const totalPaid = pagos2026ServicePaymentProgress.reduce((acc, row) => acc + row.paid, 0);
-    const pct = totalToPay > 0 ? (totalPaid / totalToPay) * 100 : 0;
-    return { totalToPay, totalPaid, pct };
+    const totalDeductivas = pagos2026ServicePaymentProgress.reduce((acc, row) => acc + row.deductivas, 0);
+    const pct = avanceContrato(totalToPay, totalPaid, totalDeductivas);
+    return { totalToPay, totalPaid, totalDeductivas, pct };
   }, [pagos2026ServicePaymentProgress]);
 
   // ── REPORTES: Gasto Efectuado 2026 ───────────────────────────────────────
@@ -8209,8 +8216,8 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
     if (!pagos2026Data.length) return [] as Array<{
       key: string; noContrato: string; objeto: string; proveedor: string;
       fechaInicio: string; fechaTermino: string; montMax: number;
-      monthly: Array<{ label: string; amount: number; pctMensual: number; pctAcum: number }>;
-      totalPagado: number; pctTotal: number;
+      monthly: Array<{ label: string; amount: number; deductiva: number; pctMensual: number; pctAcum: number }>;
+      totalPagado: number; deductivas: number; pctTotal: number;
     }>;
 
     const allCols = Object.keys(pagos2026Data[0] ?? {});
@@ -8255,13 +8262,16 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
         const hasSubData = prev !== 0 || corr !== 0 || nota !== 0;
         const parentVal = pNum(parentCol ? row[parentCol] : 0);
         const amount = Math.max(0, hasSubData ? subTotal : parentVal);
-        cumulative += amount;
-        const pctMensual = montMax > 0 ? (amount / montMax) * 100 : 0;
+        // Los porcentajes cuentan la deductiva: ya se facturó y no es saldo.
+        const deductiva = deductivaAplicada(prev + corr, nota);
+        cumulative += amount + deductiva;
+        const pctMensual = avanceContrato(montMax, amount, deductiva);
         const pctAcum = montMax > 0 ? (cumulative / montMax) * 100 : 0;
-        return { label, amount, pctMensual, pctAcum };
+        return { label, amount, deductiva, pctMensual, pctAcum };
       });
       const totalPagado = monthly.reduce((acc, m) => acc + m.amount, 0);
-      const pctTotal = montMax > 0 ? (totalPagado / montMax) * 100 : 0;
+      const deductivas = monthly.reduce((acc, m) => acc + m.deductiva, 0);
+      const pctTotal = avanceContrato(montMax, totalPagado, deductivas);
       return {
         key: String(extractPagosRowId(row) ?? idx),
         noContrato: String(noContratoCol ? row[noContratoCol] ?? '' : '').trim(),
@@ -8269,7 +8279,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
         proveedor: String(proveedorCol ? row[proveedorCol] ?? '' : '').trim(),
         fechaInicio: String(fechaIniCol ? row[fechaIniCol] ?? '' : '').trim(),
         fechaTermino: String(fechaFinCol ? row[fechaFinCol] ?? '' : '').trim(),
-        montMax, monthly, totalPagado, pctTotal,
+        montMax, monthly, totalPagado, deductivas, pctTotal,
       };
     });
   }, [pagos2026Data, pagos2026MontoMaxFieldSummary, pagos2026ServiceFieldSummary]);
@@ -8278,10 +8288,11 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
     return gastoEfectuado2026Data.map(row => {
       const quarters = REPORTE_QUARTER_DEFS.map(({ label, monthIdx }) => {
         const amount = monthIdx.reduce((sum: number, mi) => sum + (row.monthly[mi]?.amount ?? 0), 0);
-        const pctTrimestral = row.montMax > 0 ? (amount / row.montMax) * 100 : 0;
+        const deductiva = monthIdx.reduce((sum: number, mi) => sum + (row.monthly[mi]?.deductiva ?? 0), 0);
+        const pctTrimestral = avanceContrato(row.montMax, amount, deductiva);
         const lastIdx = monthIdx[monthIdx.length - 1];
         const pctAcum = row.monthly[lastIdx]?.pctAcum ?? 0;
-        return { label, amount, pctTrimestral, pctAcum };
+        return { label, amount, deductiva, pctTrimestral, pctAcum };
       });
       return { key: row.key, quarters };
     });
@@ -17666,8 +17677,11 @@ return (
                           </div>
                           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
                             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Saldo restante</p>
-                            <p className="text-2xl font-bold text-amber-700 mt-2">{formatCurrency(pagos2026ProgressTotals.totalToPay - pagos2026ProgressTotals.totalPaid)}</p>
+                            <p className="text-2xl font-bold text-amber-700 mt-2">{formatCurrency(pagos2026ProgressTotals.totalToPay - pagos2026ProgressTotals.totalPaid - pagos2026ProgressTotals.totalDeductivas)}</p>
                             <p className="text-xs text-slate-500 mt-1">{pagos2026ProgressTotals.totalToPay > 0 ? (100 - pagos2026ProgressTotals.pct).toFixed(1) : '0.0'}% pendiente</p>
+                            {pagos2026ProgressTotals.totalDeductivas > 0 && (
+                              <p className="text-xs text-slate-500 mt-0.5">Ya sin <span className="font-semibold text-rose-600">{formatCurrency(pagos2026ProgressTotals.totalDeductivas)}</span> de deductivas</p>
+                            )}
                           </div>
                         </div>
 
@@ -17683,6 +17697,7 @@ return (
                                   <th className="px-4 py-3 text-left font-semibold">Servicio</th>
                                   <th className="px-4 py-3 text-right font-semibold">Avance</th>
                                   <th className="px-4 py-3 text-right font-semibold">Pagado</th>
+                                  <th className="px-4 py-3 text-right font-semibold" title="Notas de crédito: no se pagan y tampoco son saldo pendiente">Deductivas</th>
                                   <th className="px-4 py-3 text-right font-semibold">Saldo restante</th>
                                   <th className="px-4 py-3 text-right font-semibold">Total</th>
                                 </tr>
@@ -17690,14 +17705,14 @@ return (
                               <tbody className="divide-y divide-slate-100">
                                 {loadingData ? (
                                   <tr>
-                                    <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                                    <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
                                       <Loader2 className="h-5 w-5 animate-spin mx-auto mb-2" />
                                       Cargando resumen...
                                     </td>
                                   </tr>
                                 ) : pagos2026ServicePaymentProgress.length === 0 ? (
                                   <tr>
-                                    <td colSpan={5} className="px-4 py-8 text-center text-slate-400">No hay registros de pagos para resumir.</td>
+                                    <td colSpan={6} className="px-4 py-8 text-center text-slate-400">No hay registros de pagos para resumir.</td>
                                   </tr>
                                 ) : (
                                   pagos2026ServicePaymentProgress.map((item, idx) => {
@@ -17725,13 +17740,14 @@ return (
                                             </div>
                                           </td>
                                           <td className="px-4 py-3 text-right font-mono text-slate-700">{formatCurrency(item.paid)}</td>
+                                          <td className={`px-4 py-3 text-right font-mono ${item.deductivas > 0 ? 'text-rose-600' : 'text-slate-300'}`}>{item.deductivas > 0 ? formatCurrency(item.deductivas) : '—'}</td>
                                           <td className="px-4 py-3 text-right">
                                             {item.total <= 0 ? (
                                               <span className="font-mono text-slate-400 text-xs">Sin monto máximo</span>
                                             ) : (
                                               <div className="inline-flex flex-col items-end">
-                                                <span className={`font-mono font-semibold ${item.paid >= item.total ? 'text-emerald-600' : 'text-amber-700'}`}>
-                                                  {formatCurrency(Math.max(0, item.total - item.paid))}
+                                                <span className={`font-mono font-semibold ${saldoRestante(item.total, item.paid, item.deductivas) <= 0 ? 'text-emerald-600' : 'text-amber-700'}`}>
+                                                  {formatCurrency(saldoRestante(item.total, item.paid, item.deductivas))}
                                                 </span>
                                                 <span className="text-[11px] text-slate-400 mt-0.5">{Math.max(0, 100 - item.pctRaw).toFixed(1)}%</span>
                                               </div>
@@ -17750,12 +17766,15 @@ return (
                                         </tr>
                                         {isExpanded && (
                                           <tr className="bg-emerald-50/50">
-                                            <td colSpan={5} className="px-4 py-3">
+                                            <td colSpan={6} className="px-4 py-3">
                                               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                                                 {item.monthly.map((month) => (
                                                   <div key={`${item.key}-${month.month}`} className="rounded-lg border border-emerald-100 bg-white px-3 py-2 flex items-center justify-between">
                                                     <span className="text-xs text-slate-500">{month.month}</span>
-                                                    <span className="text-xs font-semibold text-slate-700">{formatCurrency(month.value)}</span>
+                                                    <span className="text-right">
+                                                      <span className="block text-xs font-semibold text-slate-700">{formatCurrency(month.value)}</span>
+                                                      {month.deductiva > 0 && <span className="block text-[10px] text-rose-600">Deductiva {formatCurrency(month.deductiva)}</span>}
+                                                    </span>
                                                   </div>
                                                 ))}
                                               </div>
@@ -18408,8 +18427,9 @@ return (
                     {(() => {
                       const totalMax = gastoEfectuado2026Data.reduce((a, r) => a + r.montMax, 0);
                       const totalPagado = gastoEfectuado2026Data.reduce((a, r) => a + r.totalPagado, 0);
-                      const pctGlobal = totalMax > 0 ? (totalPagado / totalMax) * 100 : 0;
-                      const saldoRest = Math.max(0, totalMax - totalPagado);
+                      const totalDeductivas = gastoEfectuado2026Data.reduce((a, r) => a + r.deductivas, 0);
+                      const pctGlobal = avanceContrato(totalMax, totalPagado, totalDeductivas);
+                      const saldoRest = saldoRestante(totalMax, totalPagado, totalDeductivas);
                       return (
                         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
                           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -18423,6 +18443,7 @@ return (
                           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                             <p className="text-xs text-slate-500 mb-1">Saldo Restante</p>
                             <p className="text-lg font-bold text-amber-700">{formatCurrency(saldoRest)}</p>
+                            {totalDeductivas > 0 && <p className="text-[11px] text-slate-500 mt-0.5">Ya sin <span className="font-semibold text-rose-600">{formatCurrency(totalDeductivas)}</span> de deductivas</p>}
                           </div>
                           <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 shadow-sm">
                             <p className="text-xs text-emerald-700 mb-1 font-medium">Avance Global</p>
@@ -18606,6 +18627,7 @@ return (
                                 ? gastoEfectuadoQuarterly[rowIdx]?.quarters.find(q => q.label === selectedGastoQuarter)
                                 : null;
                               const displayTotalAmount = selectedQuarterTotal ? selectedQuarterTotal.amount : row.totalPagado;
+                              const displayTotalDeductivas = selectedQuarterTotal ? selectedQuarterTotal.deductiva : row.deductivas;
                               const displayTotalPct = selectedQuarterTotal ? selectedQuarterTotal.pctTrimestral : row.pctTotal;
                               return (
                               <tr
@@ -18662,6 +18684,9 @@ return (
                                     <span className="font-semibold text-slate-700 tabular-nums whitespace-nowrap">
                                       {formatCurrency(displayTotalAmount)}
                                     </span>
+                                    {displayTotalDeductivas > 0 && (
+                                      <span className="text-[10px] text-rose-600 tabular-nums whitespace-nowrap">Deductivas {formatCurrency(displayTotalDeductivas)}</span>
+                                    )}
                                     <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden my-0.5">
                                       <div
                                         className={`h-full rounded-full ${displayTotalPct >= 90 ? 'bg-emerald-500' : displayTotalPct >= 60 ? 'bg-blue-500' : displayTotalPct >= 30 ? 'bg-amber-500' : 'bg-red-400'}`}
@@ -18682,20 +18707,26 @@ return (
                               const totPagado = gastoVistaColumnas === 'trimestral' && selectedGastoQuarter
                                 ? gastoEfectuadoQuarterly.reduce((a, r) => a + (r.quarters.find(q => q.label === selectedGastoQuarter)?.amount ?? 0), 0)
                                 : gastoEfectuado2026Data.reduce((a, r) => a + r.totalPagado, 0);
-                              const totPct = totMontMax > 0 ? (totPagado / totMontMax) * 100 : 0;
+                              const totDeductivas = gastoVistaColumnas === 'trimestral' && selectedGastoQuarter
+                                ? gastoEfectuadoQuarterly.reduce((a, r) => a + (r.quarters.find(q => q.label === selectedGastoQuarter)?.deductiva ?? 0), 0)
+                                : gastoEfectuado2026Data.reduce((a, r) => a + r.deductivas, 0);
+                              const totPct = avanceContrato(totMontMax, totPagado, totDeductivas);
                               const columnTotals = gastoVistaColumnas === 'mensual'
                                 ? REPORTE_MONTH_DEFS.map(({ label }, mi) => ({
                                   key: label,
                                   amount: gastoEfectuado2026Data.reduce((a, r) => a + (r.monthly[mi]?.amount ?? 0), 0),
+                                  deductiva: gastoEfectuado2026Data.reduce((a, r) => a + (r.monthly[mi]?.deductiva ?? 0), 0),
                                 }))
                                 : selectedGastoQuarter
                                   ? REPORTE_QUARTER_DEFS.find(q => q.label === selectedGastoQuarter)!.monthIdx.map((mi) => ({
                                     key: REPORTE_MONTH_DEFS[mi].label,
                                     amount: gastoEfectuado2026Data.reduce((a, r) => a + (r.monthly[mi]?.amount ?? 0), 0),
+                                    deductiva: gastoEfectuado2026Data.reduce((a, r) => a + (r.monthly[mi]?.deductiva ?? 0), 0),
                                   }))
                                   : REPORTE_QUARTER_DEFS.map(({ label }, qi) => ({
                                     key: label,
                                     amount: gastoEfectuadoQuarterly.reduce((a, r) => a + (r.quarters[qi]?.amount ?? 0), 0),
+                                    deductiva: gastoEfectuadoQuarterly.reduce((a, r) => a + (r.quarters[qi]?.deductiva ?? 0), 0),
                                   }));
                               let acumSum = 0;
                               return (
@@ -18703,9 +18734,9 @@ return (
                                   <td className="px-3 py-3 text-[#0F4C3A] sticky left-0 bg-[#f0f7f4] border-r border-[#0F4C3A]/20 whitespace-nowrap z-10">TOTALES</td>
                                   <td colSpan={4} className="px-3 py-3 text-slate-500 text-center text-[10px]">{gastoEfectuado2026Data.length} contratos</td>
                                   <td className="px-3 py-3 text-right text-[#0F4C3A] whitespace-nowrap border-r border-[#0F4C3A]/20">{formatCurrency(totMontMax)}</td>
-                                  {columnTotals.map(({ key, amount }, pIdx) => {
-                                    acumSum += amount;
-                                    const pctM = totMontMax > 0 ? (amount / totMontMax) * 100 : 0;
+                                  {columnTotals.map(({ key, amount, deductiva }, pIdx) => {
+                                    acumSum += amount + deductiva;
+                                    const pctM = avanceContrato(totMontMax, amount, deductiva);
                                     const pctA = totMontMax > 0 ? (acumSum / totMontMax) * 100 : 0;
                                     return (
                                       <td
@@ -18774,14 +18805,16 @@ return (
                   const availableYears = [...historicExtraYears, 2026].sort((a, b) => b - a);
 
                   const is2026 = selectedHistoricoYear === 2026;
-                  const rows: Array<{ id?: number; key: string; noContrato: string; objeto: string; proveedor: string; fechaInicio: string; fechaTermino: string; montMax: number; monthly: Array<{ label: string; amount: number; pctMensual: number; pctAcum: number }>; totalPagado: number; pctTotal: number; _raw?: Record<string, any> }> = is2026
+                  const rows: Array<{ id?: number; key: string; noContrato: string; objeto: string; proveedor: string; fechaInicio: string; fechaTermino: string; montMax: number; monthly: Array<{ label: string; amount: number; deductiva?: number; pctMensual: number; pctAcum: number }>; totalPagado: number; deductivas?: number; pctTotal: number; _raw?: Record<string, any> }> = is2026
                     ? gastoEfectuado2026Data
                     : serviciosHistoricoRaw.filter(r => Number(r.anio) === selectedHistoricoYear).map(mapHistRow);
 
                   const totalMax = rows.reduce((a, r) => a + r.montMax, 0);
                   const totalPagado = rows.reduce((a, r) => a + r.totalPagado, 0);
-                  const pctGlobal = totalMax > 0 ? (totalPagado / totalMax) * 100 : 0;
-                  const saldoRest = Math.max(0, totalMax - totalPagado);
+                  // Sólo 2026 trae deductivas; los años históricos no las registran.
+                  const totalDeductivas = rows.reduce((a, r) => a + (r.deductivas ?? 0), 0);
+                  const pctGlobal = avanceContrato(totalMax, totalPagado, totalDeductivas);
+                  const saldoRest = saldoRestante(totalMax, totalPagado, totalDeductivas);
                   const showActions = !is2026 && canManageRecords;
                   return (
                     <div>
@@ -18851,6 +18884,7 @@ return (
                         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                           <p className="text-xs text-slate-500 mb-1">Saldo Restante</p>
                           <p className="text-lg font-bold text-amber-700">{formatCurrency(saldoRest)}</p>
+                          {totalDeductivas > 0 && <p className="text-[11px] text-slate-500 mt-0.5">Ya sin <span className="font-semibold text-rose-600">{formatCurrency(totalDeductivas)}</span> de deductivas</p>}
                         </div>
                         <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 shadow-sm">
                           <p className="text-xs text-emerald-700 mb-1 font-medium">Avance Global {selectedHistoricoYear}</p>
@@ -18927,6 +18961,9 @@ return (
                                   <td className="px-3 py-2.5 text-right border-l border-slate-200 bg-slate-50/80 align-top">
                                     <div className="flex flex-col items-end gap-0.5">
                                       <span className="font-semibold text-slate-700 tabular-nums whitespace-nowrap">{formatCurrency(row.totalPagado)}</span>
+                                      {(row.deductivas ?? 0) > 0 && (
+                                        <span className="text-[10px] text-rose-600 tabular-nums whitespace-nowrap">Deductivas {formatCurrency(row.deductivas ?? 0)}</span>
+                                      )}
                                       <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden my-0.5">
                                         <div className={`h-full rounded-full ${row.pctTotal >= 90 ? 'bg-emerald-500' : row.pctTotal >= 60 ? 'bg-blue-500' : row.pctTotal >= 30 ? 'bg-amber-500' : 'bg-red-400'}`} style={{ width: `${Math.min(100, row.pctTotal)}%` }} />
                                       </div>
@@ -18959,10 +18996,11 @@ return (
                               {(() => {
                                 const totMontMax = rows.reduce((a, r) => a + r.montMax, 0);
                                 const totPagado = rows.reduce((a, r) => a + r.totalPagado, 0);
-                                const totPct = totMontMax > 0 ? (totPagado / totMontMax) * 100 : 0;
+                                const totPct = avanceContrato(totMontMax, totPagado, totalDeductivas);
                                 const monthTotals = REPORTE_MONTH_DEFS.map(({ label }, mi) => ({
                                   label,
                                   amount: rows.reduce((a, r) => a + (r.monthly[mi]?.amount ?? 0), 0),
+                                  deductiva: rows.reduce((a, r) => a + (r.monthly[mi]?.deductiva ?? 0), 0),
                                 }));
                                 let acumSum = 0;
                                 return (
@@ -18970,9 +19008,9 @@ return (
                                     <td className="px-3 py-3 text-[#0F4C3A] sticky left-0 bg-[#f0f7f4] border-r border-[#0F4C3A]/20 whitespace-nowrap z-10">TOTALES</td>
                                     <td colSpan={4} className="px-3 py-3 text-slate-500 text-center text-[10px]">{rows.length} contratos</td>
                                     <td className="px-3 py-3 text-right text-[#0F4C3A] whitespace-nowrap border-r border-[#0F4C3A]/20">{formatCurrency(totMontMax)}</td>
-                                    {monthTotals.map(({ label, amount }, mi) => {
-                                      acumSum += amount;
-                                      const pctM = totMontMax > 0 ? (amount / totMontMax) * 100 : 0;
+                                    {monthTotals.map(({ label, amount, deductiva }) => {
+                                      acumSum += amount + deductiva;
+                                      const pctM = avanceContrato(totMontMax, amount, deductiva);
                                       const pctA = totMontMax > 0 ? (acumSum / totMontMax) * 100 : 0;
                                       return (
                                         <td key={label} className="px-2 py-3 text-center border-l border-[#0F4C3A]/20 min-w-[100px]">
@@ -19306,15 +19344,19 @@ return (
                   );
                 })()}
 
-                {/* ── Remaining placeholders (Anteproyecto, Deductivas) ── */}
-                {(activeReportesView === 'anteproyecto' || activeReportesView === 'deductivas') && (
+                {/* ── Deductivas 2026: qué servicios tuvieron, en qué mes y cuánto ── */}
+                {activeReportesView === 'deductivas' && (
+                  <ReporteDeductivas pagos={pagos2026ServicePaymentProgress} cargando={loadingData} onAbrir={abrirFichaDePago} />
+                )}
+
+                {/* ── Pendiente: Anteproyecto ── */}
+                {activeReportesView === 'anteproyecto' && (
                   <div className="flex flex-col items-center justify-center py-28 text-center">
                     <div className="rounded-full bg-slate-100 p-6 mb-5">
                       <FileSpreadsheet className="h-12 w-12 text-slate-300" />
                     </div>
                     <h2 className="text-xl font-bold text-slate-700 mb-2">
-                      {activeReportesView === 'anteproyecto' && 'Anteproyecto'}
-                      {activeReportesView === 'deductivas' && 'Deductivas'}
+                      Anteproyecto
                     </h2>
                     <p className="text-slate-400 text-sm">Esta sección está en construcción.</p>
                   </div>

@@ -67,7 +67,7 @@ export const indicadores = (r: ReportePagos): Indicador[] => {
     { etiqueta: 'Servicios', valor: String(t.servicios), nota: `${t.liquidados} pagados al 100% · ${t.sinPagos} sin pagos` },
     { etiqueta: 'Total pagado', valor: dinero(t.pagado), nota: `Pagos de enero a ${ultimoMes(r)}` },
     { etiqueta: 'Avance global', valor: porcentaje(t.avance), nota: `Meta total: ${dinero(t.montoMaximo)}` },
-    { etiqueta: 'Saldo restante', valor: dinero(t.saldo), nota: `${porcentaje(t.montoMaximo > 0 ? 100 - t.avance : 0)} pendiente`, alerta: true },
+    { etiqueta: 'Saldo restante', valor: dinero(t.saldo), nota: `${porcentaje(t.montoMaximo > 0 ? 100 - t.avance : 0)} pendiente${t.deductivas > 0 ? ` · deductivas: ${dinero(t.deductivas)}` : ''}`, alerta: true },
   ];
 };
 
@@ -122,47 +122,48 @@ export const COLOR_OK = '047857';
 const tablaContratos = (r: ReportePagos): TablaTexto => ({
   titulo: 'Contratos: datos generales y avance',
   descripcion: `${r.servicios.length} contratos registrados, en el orden de la tabla de Pagos.`,
-  encabezados: ['ID', 'No. de contrato', 'Objeto del contrato', 'Proveedor', 'Tipo', 'Vigencia', 'Monto máximo', 'Total pagado', 'Saldo restante', 'Avance'],
-  anchos: [3.2, 15.5, 28, 14.5, 6.5, 10, 10.5, 10.5, 10.5, 6.5],
-  alinear: ['center', 'left', 'left', 'left', 'center', 'center', 'right', 'right', 'right', 'right'],
+  encabezados: ['ID', 'No. de contrato', 'Objeto del contrato', 'Proveedor', 'Tipo', 'Vigencia', 'Monto máximo', 'Total pagado', 'Deductivas', 'Saldo restante', 'Avance'],
+  anchos: [3.2, 14.5, 23.5, 13.5, 7, 10, 10.5, 10.5, 9, 9.5, 6.5],
+  alinear: ['center', 'left', 'left', 'left', 'center', 'center', 'right', 'right', 'right', 'right', 'right'],
   filas: r.servicios.map((s) => [
     s.id, s.contrato || SIN_VALOR, s.servicio, s.proveedor || SIN_VALOR, s.tipoContrato || SIN_VALOR, vigencia(s),
-    D(s.montoMaximo), D(s.pagado), s.montoMaximo > 0 ? D(s.saldo) : SIN_VALOR, avanceTexto(s),
+    D(s.montoMaximo), D(s.pagado), V(s.deductivas), s.montoMaximo > 0 ? D(s.saldo) : SIN_VALOR, avanceTexto(s),
   ]),
   total: ['', 'Total', `${r.servicios.length} contratos`, '', '', '',
-    dinero(r.totales.montoMaximo), dinero(r.totales.pagado), dinero(sumar(r.servicios.map((s) => s.saldo))), porcentaje(r.totales.avance)],
+    dinero(r.totales.montoMaximo), dinero(r.totales.pagado), dinero(r.totales.deductivas), dinero(sumar(r.servicios.map((s) => s.saldo))), porcentaje(r.totales.avance)],
   letra: 6.5,
   codigos: [1],
-  color: (_f, c) => (c === 8 ? COLOR_SALDO : undefined),
+  color: (_f, c) => (c === 8 ? COLOR_NOTA : c === 9 ? COLOR_SALDO : undefined),
 });
 
 /** Dónde está cada cosa en la tabla de pagos mensuales. */
-export const COL_MENSUAL = { estado: 2, mes0: 3, pagado: 15, saldo: 16 } as const;
+export const COL_MENSUAL = { estado: 2, mes0: 3, pagado: 15, deductivas: 16, saldo: 17 } as const;
 
 const tablaMensual = (r: ReportePagos, porServicio: boolean): TablaTexto => {
   const lista = porServicio ? r.serviciosPorPagado : r.servicios;
   return {
     titulo: 'Pagos mensuales por servicio',
     descripcion: `Pago neto de cada mes en pesos (Preventivos + Correctivos − Nota de crédito).${porServicio ? ' Mismo orden que el resumen.' : ''} ${conteoSemaforo(lista)}.`,
-    encabezados: [porServicio ? '#' : 'ID', 'Servicio', 'Estado', ...MESES_CORTOS, 'Pagado del monto máximo', 'Saldo restante'],
+    encabezados: [porServicio ? '#' : 'ID', 'Servicio', 'Estado', ...MESES_CORTOS, 'Pagado del monto máximo', 'Deductivas', 'Saldo restante'],
     // Pesos pensados en milímetros de la hoja carta horizontal: cada mes
     // cabe un importe de ocho cifras sin partirse.
     // Lo pagado va junto a su monto máximo: con un solo pago, el total se veía
     // igual que el mes y parecía que el contrato ya estaba completo.
-    anchos: [5, 28.6, 21, ...MESES_CORTOS.map(() => 14), 17.6, 15.2],
-    alinear: ['center', 'left', 'left', ...MESES_CORTOS.map(() => 'right' as const), 'right', 'right'],
+    anchos: [5, 21.5, 19, ...MESES_CORTOS.map(() => 13.4), 18.2, 14.2, 15.6],
+    alinear: ['center', 'left', 'left', ...MESES_CORTOS.map(() => 'right' as const), 'right', 'right', 'right'],
     filas: lista.map((s, i) => [
       porServicio ? String(i + 1) : s.id,
       s.servicio,
       s.semaforo.estado === 'liquidado' || s.montoMaximo <= 0 ? s.semaforo.texto : `${s.semaforo.texto}\n${porcentaje(s.avance)} pagado`,
       ...s.meses.map((m) => (m.estado === 'pagado' ? importe(m.pago) : TEXTO_MES[m.estado])),
       s.montoMaximo > 0 ? `${importe(s.pagado)}\nde ${importe(s.montoMaximo)}` : importe(s.pagado),
+      s.deductivas > 0 ? importe(s.deductivas) : '',
       s.montoMaximo > 0 ? importe(s.saldo) : 'Sin monto máx.',
     ]),
     total: ['', 'Total', `${porcentaje(r.totales.avance)} pagado`, ...r.porMes.map((m) => importe(m.pago)),
-      `${importe(r.totales.pagado)}\nde ${importe(r.totales.montoMaximo)}`, importe(sumar(r.servicios.map((s) => s.saldo)))],
-    letra: 5.5,
-    color: (f, c) => (c === COL_MENSUAL.saldo ? (lista[f].semaforo.estado === 'liquidado' ? COLOR_OK : COLOR_SALDO) : undefined),
+      `${importe(r.totales.pagado)}\nde ${importe(r.totales.montoMaximo)}`, importe(r.totales.deductivas), importe(sumar(r.servicios.map((s) => s.saldo)))],
+    letra: 5.2,
+    color: (f, c) => (c === COL_MENSUAL.deductivas ? COLOR_NOTA : c === COL_MENSUAL.saldo ? (lista[f].semaforo.estado === 'liquidado' ? COLOR_OK : COLOR_SALDO) : undefined),
     semaforo: (f) => ({
       ...lista[f].semaforo,
       avance: lista[f].montoMaximo > 0 ? lista[f].avance : null,
@@ -173,13 +174,13 @@ const tablaMensual = (r: ReportePagos, porServicio: boolean): TablaTexto => {
 
 const tablaTotalesMes = (r: ReportePagos): TablaTexto => ({
   titulo: 'Totales por mes',
-  descripcion: 'Composición del pago de cada mes y su avance acumulado contra el monto máximo total.',
+  descripcion: 'Composición del pago de cada mes y su avance acumulado (pagos + notas de crédito) contra el monto máximo total.',
   encabezados: ['Mes', 'Preventivos', 'Correctivos', 'Notas de crédito', 'Importe sin desglose', 'Pago del mes', 'Acumulado', '% acumulado', 'Contratos con pago'],
   anchos: [10, 13, 13, 12, 13, 13, 14, 8, 8],
   alinear: ['left', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'center'],
   filas: r.porMes.map((m) => [
     m.mes, D(m.preventivos), D(m.correctivos), m.notaCredito ? `-${dinero(m.notaCredito)}` : D(0), D(m.sinDesglose),
-    D(m.pago), D(m.acumulado), r.totales.montoMaximo > 0 && m.pago > 0 ? porcentaje((m.acumulado / r.totales.montoMaximo) * 100) : '',
+    D(m.pago), D(m.acumulado), r.totales.montoMaximo > 0 && m.pago > 0 ? porcentaje(m.avanceAcumulado) : '',
     String(m.serviciosConPago),
   ]),
   total: ['Total', dinero(r.totales.preventivos), dinero(r.totales.correctivos), `-${dinero(r.totales.notasCredito)}`,
@@ -218,20 +219,21 @@ const tablaDesglose = (r: ReportePagos): TablaTexto => {
 const tablaResumenServicios = (r: ReportePagos): TablaTexto => ({
   titulo: 'Resumen de pagos por servicio',
   descripcion: 'Ordenado de mayor a menor monto pagado, igual que en el tablero.',
-  encabezados: ['#', 'Servicio', 'No. de contrato', 'Avance', 'Pagado', 'Saldo restante', 'Pendiente', 'Total (monto máximo)'],
-  anchos: [3, 36, 17, 11, 11.5, 11.5, 6.5, 11.5],
-  alinear: ['center', 'left', 'left', 'right', 'right', 'right', 'right', 'right'],
+  encabezados: ['#', 'Servicio', 'No. de contrato', 'Avance', 'Pagado', 'Deductivas', 'Saldo restante', 'Pendiente', 'Total (monto máximo)'],
+  anchos: [3, 29.5, 16, 12, 11.5, 10, 11, 6.5, 11.5],
+  alinear: ['center', 'left', 'left', 'right', 'right', 'right', 'right', 'right', 'right'],
   filas: r.serviciosPorPagado.map((s, i) => [
-    String(i + 1), s.servicio, s.contrato || SIN_VALOR, avanceTexto(s), dinero(s.pagado),
+    String(i + 1), s.servicio, s.contrato || SIN_VALOR, avanceTexto(s), dinero(s.pagado), V(s.deductivas),
     s.montoMaximo > 0 ? dinero(s.saldo) : 'Sin monto máximo',
     s.montoMaximo > 0 ? porcentaje(Math.max(0, 100 - s.avance)) : SIN_VALOR, D(s.montoMaximo),
   ]),
-  total: ['', `Total (${r.serviciosPorPagado.length} servicios)`, '', porcentaje(r.totales.avance), dinero(r.totales.pagado),
+  total: ['', `Total (${r.serviciosPorPagado.length} servicios)`, '', porcentaje(r.totales.avance), dinero(r.totales.pagado), dinero(r.totales.deductivas),
     dinero(sumar(r.servicios.map((s) => s.saldo))), porcentaje(r.totales.montoMaximo > 0 ? 100 - r.totales.avance : 0), dinero(r.totales.montoMaximo)],
   letra: 7,
   codigos: [2],
   color: (f, c) => {
-    if (c !== 5) return undefined;
+    if (c === 5) return COLOR_NOTA;
+    if (c !== 6) return undefined;
     const s = r.serviciosPorPagado[f];
     return s && s.montoMaximo > 0 && s.saldo <= 0 ? COLOR_OK : COLOR_SALDO;
   },
@@ -299,8 +301,8 @@ export const TITULOS_GRAFICAS = {
 export const NOTAS_GRAFICAS = {
   mensual: 'Pago neto del mes de todos los contratos (Preventivos + Correctivos − Nota de crédito).',
   acumulado: 'Suma de los pagos desde enero; la línea punteada es la suma de los montos máximos.',
-  contratos: 'La barra completa es el monto máximo del contrato; la parte oscura, lo pagado.',
-  rangos: 'Número de contratos según su porcentaje pagado; debajo, la suma de sus montos máximos.',
+  contratos: 'La barra completa es el monto máximo del contrato; la parte oscura, lo pagado. El porcentaje incluye las deductivas.',
+  rangos: 'Número de contratos según su avance (pagado + deductivas); debajo, la suma de sus montos máximos.',
 };
 
 export const graficasConTitulo = ({ reporte: r, graficas: g }: EntradaFormato) => ({

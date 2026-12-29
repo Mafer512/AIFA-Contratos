@@ -16,9 +16,11 @@
 //   pagado del mes   = preventivos + correctivos detectados + correctivos − deductivas
 //   remanente del mes = programado − pagado
 //   total pagado      = suma de lo pagado
-//   saldo restante    = monto del contrato − total pagado
-//   avance            = total pagado ÷ monto del contrato
+//   saldo restante    = monto del contrato − total pagado − deductivas
+//   avance            = (total pagado + deductivas) ÷ monto del contrato
 //   remanente         = suma de los remanentes de los meses
+// La deductiva no se paga, pero ya se facturó: no es saldo pendiente. Es la
+// misma regla que Pagos 2026 (utils/deductivas.ts).
 
 export const MESES = [
   'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
@@ -113,6 +115,8 @@ export interface ResumenPagos {
   monto: number | null;
   programado: number;
   pagado: number;
+  /** Deductivas del año: no se pagan, pero tampoco son saldo. */
+  deductivas: number;
   remanente: number;
   saldo: number | null;
   /** 0-1, o null sin monto. */
@@ -123,14 +127,16 @@ export interface ResumenPagos {
 export const resumenPagos = (meses: readonly PagoMes[], monto: number | null): ResumenPagos => {
   const programado = centavos(meses.reduce((s, m) => s + m.programado, 0));
   const pagado = centavos(meses.reduce((s, m) => s + pagadoMes(m), 0));
+  const deductivas = centavos(meses.reduce((s, m) => s + m.deductivas, 0));
   const remanente = centavos(meses.reduce((s, m) => s + remanenteMes(m), 0));
   return {
     monto,
     programado,
     pagado,
+    deductivas,
     remanente,
-    saldo: monto !== null ? centavos(monto - pagado) : null,
-    avance: monto ? pagado / monto : null,
+    saldo: monto !== null ? centavos(monto - pagado - deductivas) : null,
+    avance: monto ? (pagado + deductivas) / monto : null,
     mesesCapturados: meses.filter(mesConDatos).length,
   };
 };
@@ -184,7 +190,7 @@ export const revisarPagos = (
   }
   const r = resumenPagos(meses, monto);
   if (monto !== null && r.programado > monto + 0.005) a.push({ nivel: 'aviso', texto: 'Lo programado en el año supera el monto del contrato.' });
-  if (monto !== null && r.pagado > monto + 0.005) a.push({ nivel: 'aviso', texto: 'Lo pagado supera el monto del contrato.' });
+  if (monto !== null && r.pagado + r.deductivas > monto + 0.005) a.push({ nivel: 'aviso', texto: r.deductivas > 0 ? 'Lo pagado más las deductivas supera el monto del contrato.' : 'Lo pagado supera el monto del contrato.' });
   return a;
 };
 

@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { formatCurrency } from '../utils/formatters.ts';
 import { parseFechaFlexible, diasEntre, ritmoDeEjercicio, type Ritmo } from '../utils/fichaServicio.ts';
+import { avanceContrato, saldoRestante } from '../utils/deductivas';
 import { ChipTipoNota, fechaNota, TIPOS_NOTA, type NotaServicio } from './NotasServicio';
 
 // Ficha de un servicio y explorador de los servicios de un grupo.
@@ -146,7 +147,11 @@ interface Metricas {
 const calcularMetricas = (s: DatosServicio): Metricas => {
   const maximo = s.montoMaximo ?? 0;
   const ejercido = s.montoEjercido ?? 0;
-  const pct = maximo > 0 ? (ejercido / maximo) * 100 : null;
+  const meses = s.pagosMensuales ?? [];
+  const mesesDeductiva = meses.filter((m) => m.deductiva > 0);
+  const deductivas = mesesDeductiva.reduce((n, m) => n + m.deductiva, 0);
+  // La deductiva no se paga, pero ya se facturó: cuenta como avance, no como saldo.
+  const pct = maximo > 0 ? avanceContrato(maximo, ejercido, deductivas) : null;
   const inicio = parseFechaFlexible(s.vigenciaInicio);
   const fin = parseFechaFlexible(s.vigenciaTermino);
   const hoy = hoyLocal();
@@ -160,11 +165,7 @@ const calcularMetricas = (s: DatosServicio): Metricas => {
           : dias <= 30 ? { texto: `Vence en ${dias} día${dias !== 1 ? 's' : ''}`, corto: `${dias} d`, tarjeta: `Vence en ${dias} d`, cls: 'bg-amber-50 text-amber-700 border-amber-200', punto: '#D97706' }
             : { texto: `Vigente · faltan ${dias} días`, corto: `${dias} d`, tarjeta: `Vigente · ${dias} d`, cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', punto: '#059669' };
 
-  const meses = s.pagosMensuales ?? [];
-  const mesesDeductiva = meses.filter((m) => m.deductiva > 0);
-  const deductivas = mesesDeductiva.reduce((n, m) => n + m.deductiva, 0);
-
-  return { maximo, ejercido, pct, inicio, fin, dias, semaforo, deductivas, mesesDeductiva, ritmo: ritmoDeEjercicio(inicio, fin, ejercido, maximo, hoy) };
+  return { maximo, ejercido, pct, inicio, fin, dias, semaforo, deductivas, mesesDeductiva, ritmo: ritmoDeEjercicio(inicio, fin, ejercido + deductivas, maximo, hoy) };
 };
 
 // ── Piezas gráficas ─────────────────────────────────────────────────────────
@@ -374,7 +375,7 @@ const FichaServicio: React.FC<{ s: DatosServicio; onVerGantt: (row: Record<strin
 
   const contrato = textoUtil(s.noContrato) ?? s.contratosPago?.[0] ?? null;
   const administrador = textoUtil(s.administrador);
-  const restante = Math.max(0, m.maximo - m.ejercido);
+  const restante = saldoRestante(m.maximo, m.ejercido, m.deductivas);
   const garantiasFaltantes = s.garantias.filter((g) => !g.ok);
   const tienePagos = (s.pagosMensuales ?? []).some((p) => p.pagado > 0 || p.deductiva > 0);
   const ritmo = RITMO_TEXTO[m.ritmo.estado];
@@ -500,6 +501,7 @@ const FichaServicio: React.FC<{ s: DatosServicio; onVerGantt: (row: Record<strin
                 <div>
                   <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Ejercido</p>
                   <p className="text-sm sm:text-base font-black text-slate-800 tabular-nums">{formatCurrency(m.ejercido)}</p>
+                  {m.deductivas > 0 && <p className="text-[10px] text-rose-600 tabular-nums">+ {formatCurrency(m.deductivas)} de deductivas</p>}
                 </div>
                 <div>
                   <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Por ejercer</p>
@@ -817,7 +819,7 @@ export const ResumenGrupo: React.FC<{
     return { maximo, ejercido, deductivas, vencidos, porVencer, estatus };
   }, [servicios]);
 
-  const pct = r.maximo > 0 ? (r.ejercido / r.maximo) * 100 : null;
+  const pct = r.maximo > 0 ? avanceContrato(r.maximo, r.ejercido, r.deductivas) : null;
   const kpi = 'rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm min-w-0';
 
   return (

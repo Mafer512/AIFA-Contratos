@@ -719,12 +719,13 @@ export const TEMAS: Tema[] = [
         resumen: 'Todo está en **2026 → Pagos 2026**, con dos pestañas.',
         pasos: [
           'En **Tabla** busca el contrato con **Buscar en pagos...**.',
-          'En **Resumen pagos** ves el avance de cada servicio: total pagado, saldo restante y avance global.',
+          'En **Resumen pagos** ves el avance de cada servicio: total pagado, deductivas, saldo restante y avance global.',
+          'Las **deductivas** (columna **Nota de Crédito** de cada mes) no se pagan, pero tampoco cuentan como saldo: saldo restante = monto máximo − pagado − deductivas.',
           'Haz clic en un total para ver el desglose por mes.',
         ],
         vistas: ['2026.pagos'],
         ir: { vista: '2026.pagos', detalle: 'tablaPagos', etiqueta: 'Ir a Pagos 2026' },
-        claves: 'pagos consultar contrato pagado saldo mensual desglose cuanto se ha pagado',
+        claves: 'deductivas nota de credito pagos consultar contrato pagado saldo mensual desglose cuanto se ha pagado',
       },
       {
         id: 'pagos.documentos2027',
@@ -759,7 +760,7 @@ export const TEMAS: Tema[] = [
         ],
         puntos: [
           'Pagado del mes = preventivos + correctivos detectados + correctivos − deductivas. Remanente = programado − pagado.',
-          'Total pagado, saldo restante, avance y remanente se calculan solos.',
+          'Total pagado, saldo restante, avance y remanente se calculan solos. Las deductivas no cuentan como saldo: saldo = monto − pagado − deductivas.',
           '**Repartir el monto en la vigencia** llena lo programado en partes iguales en los meses del contrato.',
           'Avisa si un pago cae fuera de la vigencia o si lo programado supera el monto del contrato.',
           'Si el servicio tuvo más de un contrato en el año, pulsa **Agregar otro contrato**: cada uno lleva sus montos y su calendario.',
@@ -843,7 +844,7 @@ export const TEMAS: Tema[] = [
         resumen: 'En la ficha de cada servicio, sección **Penas convencionales y deductivas**.',
         puntos: [
           'Se calculan con las notas de crédito capturadas en Pagos 2026.',
-          'El reporte **Reportes → Deductivas** todavía está en construcción.',
+          'En **Reportes → Deductivas** ves todos los servicios que tuvieron deductivas en 2026, en qué meses y cuánto.',
         ],
         claves: 'penas convencionales deductivas nota de credito sancion descuento',
       },
